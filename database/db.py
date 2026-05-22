@@ -172,18 +172,26 @@ class Database:
 
             default_settings = {
                 'company_intro': """KEYSTONE is the international brand of Jiangsu Kexu Textile Technology Co., Ltd. (est. 2000, Changzhou, China).
-We engineer staple-fiber protective yarns and fabrics for industrial PPE—cut resistance, FR / heat protection, and arc-related protective textiles—with in-house yarn spinning and fabric engineering capabilities.""",
-                'ai_email_prompt': """常州科旭纺织开发信核心规则（SOP V3）：
+We are Asia's first HPPE staple fiber yarn producer—one of only three globally. Our core is engineered cut-resistant and abrasion-resistant yarns and fabrics for industrial PPE, with FR as a complementary compound function when needed. In-house from fiber through fabric, zero outsourcing. 25 years, 84 patents. We serve 80%+ of China's protective equipment manufacturers and count Dupont and Panasonic as strategic partners.""",
+                'ai_email_prompt': """常州科旭纺织开发信核心规则（SOP V5 防切割导向）：
 1. 第一封唯一目标：不被删 + 专业感 + 同行感
 2. 正文≤5行，短、克制、纯文本
 3. 只讲1个观察点或1个痛点
 4. 低压力收尾，给客户退路
-5. 禁用套话：We are a professional manufacturer...
-6. 禁用：Best price、Leading supplier
-7. 第一封无附件、无链接、无PDF
-8. 标题像同事往来，含客户业务关键词
-9. 发送纪律：当地工作日09:30-10:30，周二至周四优先，每天≤20封，间隔≥5分钟
-10. 禁用：offer/discount/supplier/best price在标题中""",
+5. 首封必定以防切割/耐磨切入，阻燃仅在有复合需求时提及
+6. 成品（手套/袖套）首封不提，客户问了再说
+7. 禁用套话：We are a professional manufacturer...
+8. 禁用：Best price、Leading supplier、improve、solve、guarantee
+9. 第一封无附件、无链接、无PDF
+10. 标题像同事往来，含客户业务关键词
+11. 发送纪律：当地工作日09:30-10:30，周二至周四优先，每天≤20封
+12. 追求"同行交流感"，允许不完整句子、口语化、短句、留白
+13. 每封核心技术词≤2个，避免术语堆叠和brochure风格
+14. 用may help/might be relevant/we've seen/could be useful替代绝对化表达
+15. 优先同行语气：Curious how.../We've seen.../Noticed.../Quick question...
+16. 减少We provide.../We support.../We offer.../We manufacture...
+17. 每次生成随机变化：开场长度、收尾方式至少变2项
+18. 用"engineered cut-resistant yarns & fabrics"替代"we sell fabric\"""",
                 'customer_grade_rules': """A级客户标准：
 - 有明确的PPE/防护产品线
 - 有欧洲/北美市场
@@ -200,12 +208,14 @@ C级客户标准：
 - 产品不匹配
 - 只关注价格
 - 无明确防护需求""",
-                'sop_rules': """开发SOP：
-1. 先背调客户网站/LinkedIn，提取1个钩子
-2. 判断客户等级和产品匹配度
-3. 找到精准采购切入点
-4. 发送个性化开发邮件（≤5行）
-5. 7个工作日后跟进一次""",
+                'sop_rules': """开发SOP（防切割/耐磨导向）：
+1. 先背调客户网站/LinkedIn，确认EN388等级和产品线，提取1个钩子
+2. 判断客户类型：纱线采购商（手套/护具织造厂）> 面料采购商（服装厂）> 贸易商 > 复合需求客户
+3. 按客户岗位选优势：技术岗讲手感/断头率/洗涤衰减，采购岗讲成本15-20%/MOQ 100kg/交期，贸易商讲全等级/小批量/98% GRS
+4. 发送个性化开发邮件（≤5行，含1个信任钩子，追求同行交流感）
+5. 7个工作日后跟进一次
+6. 成品（手套/袖套/服装）首封不提，阻燃不单独切入
+7. 纯阻燃/纯电弧/纯焊接/纯消防客户 → PASS""",
                 'protection_days': '30',
                 'release_days': '90'
             }

@@ -16,39 +16,13 @@ def extract_domain(email_or_website):
 
 
 def calculate_auto_score(customer_data):
-    score = 0
-    products = str(customer_data.get('products', '')).lower()
-    industry = str(customer_data.get('industry', '')).lower()
-    country = str(customer_data.get('country', '')).lower()
-    email = str(customer_data.get('email', ''))
-    linkedin = str(customer_data.get('linkedin', ''))
-
-    if any(k in products or k in industry for k in ['ppe', '防护', 'safety', 'protective']):
-        score += 20
-    if any(k in products or k in industry for k in ['fr', '阻燃', 'flame', 'fire', 'arc', 'welding']):
-        score += 20
-    eu_countries = ['germany', 'france', 'italy', 'spain', 'uk', 'netherlands',
-                    'belgium', 'sweden', 'norway', 'finland', 'denmark',
-                    'poland', 'czech', 'austria', 'switzerland']
-    na_countries = ['usa', 'united states', 'canada', 'mexico']
-    if any(c in country for c in eu_countries + na_countries):
-        score += 15
-    if any(k in products or k in industry for k in ['en ', 'nfpa', 'iec', 'astm', 'iso']):
-        score += 15
-    if linkedin and linkedin.strip():
-        score += 10
-    if email and '@' in email and not any(d in email for d in ['gmail', 'hotmail', 'outlook', 'yahoo', '163', 'qq']):
-        score += 10
-    return score
+    """新客户默认 B 级，后续以用户手动修改为准"""
+    return 50
 
 
 def get_customer_grade_by_score(score):
-    if score >= 85:
-        return 'A'
-    elif score >= 60:
-        return 'B'
-    else:
-        return 'C'
+    """默认 B 级，用户手动修改的等级不会被覆盖"""
+    return 'B'
 
 
 def get_customer_health(last_follow_up_date):
