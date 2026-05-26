@@ -111,6 +111,22 @@ def render_customer_list(df, selected_id, page):
             except Exception:
                 follow_str = f'下次跟进 {fud}'
 
+        # 距离上次跟进天数
+        last_fud = row.get('last_follow_up_date')
+        last_follow_str = ''
+        if pd.notna(last_fud) if not isinstance(last_fud, bool) else False:
+            try:
+                lfd = pd.to_datetime(last_fud).date()
+                days_since = (today - lfd).days
+                if days_since >= 0:
+                    if days_since == 0:
+                        last_follow_str = '<span style="color:#16a34a;">今日跟进</span>'
+                    else:
+                        color = "#dc2626" if days_since > 30 else "#64748b"
+                        last_follow_str = f'<span style="color:{color};">{days_since}天未跟进</span>'
+            except Exception:
+                pass
+
         is_selected = (selected_id == cid)
         card_class = "ws-card-selected" if is_selected else "ws-card"
 
@@ -125,6 +141,7 @@ def render_customer_list(df, selected_id, page):
             f'<span class="grade-{grade.lower()}">{grade_tag}</span>'
             f'<span class="dev-status">{html.escape(dev_status)}</span>'
             f'<span class="ws-card-count">{event_count} 次跟进</span>'
+            f'{("• " + last_follow_str) if last_follow_str else ""}'
             f'</div>'
             f'<div class="ws-card-date">{follow_str}</div>'
             f'</div>'

@@ -284,10 +284,47 @@ def render_home_page():
                 unsafe_allow_html=True,
             )
 
-            if st.button("去处理 →", key=f"go_{c['id']}", use_container_width=False):
-                st.session_state['current_page'] = "客户工作台"
-                st.session_state['ws_selected_id'] = c['id']
-                st.rerun()
+            btn_cols = st.columns([1, 1])
+            with btn_cols[0]:
+                if st.button("去处理 →", key=f"go_{c['id']}", use_container_width=True):
+                    st.session_state['current_page'] = "客户工作台"
+                    st.session_state['ws_selected_id'] = c['id']
+                    st.rerun()
+            with btn_cols[1]:
+                done_key = f"_show_done_{c['id']}"
+                if st.session_state.get(done_key, False):
+                    if st.button("✕ 取消", key=f"cancel_done_{c['id']}", use_container_width=True):
+                        st.session_state[done_key] = False
+                        st.rerun()
+                else:
+                    if st.button("✓ 已跟进", key=f"done_btn_{c['id']}", use_container_width=True):
+                        st.session_state[done_key] = True
+                        st.rerun()
+
+            if st.session_state.get(f"_show_done_{c['id']}", False):
+                with st.container():
+                    cols = st.columns([2, 3, 1])
+                    with cols[0]:
+                        ev_type = st.selectbox(
+                            "跟进方式",
+                            ["跟进邮件", "电话沟通", "WhatsApp", "客户回复", "样品沟通", "其他"],
+                            key=f"ev_{c['id']}", label_visibility="collapsed"
+                        )
+                    with cols[1]:
+                        note = st.text_input(
+                            "备注", key=f"nt_{c['id']}",
+                            placeholder="已发跟进邮件 / 电话未接通…",
+                            label_visibility="collapsed"
+                        )
+                    with cols[2]:
+                        if st.button("✓ 确认", key=f"cfm_{c['id']}", type="primary", use_container_width=True):
+                            ok, err = db.mark_followup_done(c['id'], ev_type, note)
+                            if ok:
+                                st.session_state[done_key] = False
+                                st.success(f"✓ {c['name']} 已跟进")
+                                st.rerun()
+                            else:
+                                st.error(f"操作失败：{err}")
     else:
         st.success("🎉 今天没有待处理的客户，干得漂亮！")
 

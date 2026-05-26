@@ -130,15 +130,16 @@ def render_followup_tab(cid, customer=None):
         if submitted and content.strip():
             ok, _ = db.add_timeline_event(cid, event_type, content.strip())
             if ok:
-                if customer is None:
-                    c, _ = db.get_customer(cid)
+                next_date, msg = db.calculate_next_follow_up(cid)
+                if next_date:
+                    suggested = next_date.isoformat()
                 else:
-                    c = customer
-                grade = c.get('customer_grade', 'B') if c else 'B'
-                delta_days = {'A': 3, 'B': 7, 'C': 14}.get(grade, 7)
-                suggested = (date.today() + timedelta(days=delta_days)).isoformat()
+                    grade = customer.get('customer_grade', 'B') if customer else 'B'
+                    delta = {'A': 14, 'B': 21, 'C': 30}.get(grade, 21)
+                    suggested = (date.today() + timedelta(days=delta)).isoformat()
+                    msg = f"{grade}级客户，建议 {delta} 天后跟进"
                 st.session_state['_followup_suggest'] = suggested
-                st.session_state['_followup_grade'] = grade
+                st.session_state['_followup_msg'] = msg
                 st.success("已记录")
                 st.rerun()
 
@@ -158,8 +159,8 @@ def render_followup_tab(cid, customer=None):
 def _show_suggest(suggest_date, cid):
     if not suggest_date:
         return
-    grade = st.session_state.get('_followup_grade', 'B')
-    st.markdown(f"""<div style="background:#eef2ff;padding:0.8rem 1rem;border-radius:8px;border:1px solid #c7d2fe;font-size:0.85rem;margin-bottom:1rem;"><strong>📅 跟进闭环</strong><br><span style="color:#1e293b;">根据 {grade} 级客户跟进策略，建议下次跟进日期为：<strong>{suggest_date}</strong></span></div>""", unsafe_allow_html=True)
+    msg = st.session_state.get('_followup_msg', '根据SOP跟进策略')
+    st.markdown(f"""<div style="background:#eef2ff;padding:0.8rem 1rem;border-radius:8px;border:1px solid #c7d2fe;font-size:0.85rem;margin-bottom:1rem;"><strong>📅 跟进闭环</strong><br><span style="color:#1e293b;">{msg}，建议下次跟进日期：<strong>{suggest_date}</strong></span></div>""", unsafe_allow_html=True)
 
     ca, cb, cc = st.columns([1, 1, 1])
     with ca:
@@ -186,7 +187,7 @@ def _show_suggest(suggest_date, cid):
 
 
 def _clear_suggest():
-    for k in ['_followup_suggest', '_followup_grade', '_show_followup_datepicker']:
+    for k in ['_followup_suggest', '_followup_msg', '_show_followup_datepicker']:
         st.session_state.pop(k, None)
 
 

@@ -766,14 +766,14 @@ C级客户标准：
             d = utils.add_working_days(today, 1)
             return d, "尚未发送开发信，建议尽快发送"
         elif email_count == 1:
-            d = utils.add_working_days(last_contact, 7)
-            return d, f"首次跟进（第{email_count}轮），7个工作日后"
+            d = utils.add_working_days(last_contact, 14)
+            return d, f"首次跟进（第{email_count}轮），14个工作日后"
         elif email_count == 2:
-            d = utils.add_working_days(last_contact, 10)
-            return d, f"二次跟进（第{email_count}轮），10个工作日后"
-        elif email_count == 3:
             d = utils.add_working_days(last_contact, 21)
-            return d, f"三次跟进（第{email_count}轮），21个工作日后"
+            return d, f"二次跟进（第{email_count}轮），21个工作日后"
+        elif email_count == 3:
+            d = utils.add_working_days(last_contact, 30)
+            return d, f"三次跟进（第{email_count}轮），30个工作日后"
         else:
             return last_contact + timedelta(days=90), "季度轻触达，90天后"
 
@@ -838,6 +838,36 @@ C级客户标准：
             return version, None
         except Exception as e:
             return None, str(e)
+
+    def mark_followup_done(self, customer_id, event_type="跟进邮件", event_content=""):
+        """一键已跟进：记录跟进事件 + 计算SOP下次日期 + 更新跟进日期"""
+        try:
+            today_str = datetime.now().strftime('%Y-%m-%d')
+            content = event_content.strip() or f"{event_type} — 已完成跟进"
+
+            conn = self.get_connection()
+            cursor = conn.cursor()
+
+            cursor.execute("""
+                INSERT INTO follow_up_timeline (customer_id, event_type, event_content)
+                VALUES (?, ?, ?)
+            """, (customer_id, event_type, content))
+
+            cursor.execute("""
+                UPDATE customers SET last_follow_up_date = ? WHERE id = ?
+            """, (today_str, customer_id))
+
+            next_date, _ = self.calculate_next_follow_up(customer_id)
+            if next_date:
+                cursor.execute("""
+                    UPDATE customers SET follow_up_date = ? WHERE id = ?
+                """, (next_date.isoformat(), customer_id))
+
+            conn.commit()
+            conn.close()
+            return True, None
+        except Exception as e:
+            return False, str(e)
 
     def get_email_history(self, customer_id):
         try:
