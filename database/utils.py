@@ -5,6 +5,54 @@ import pandas as pd
 from datetime import datetime, timedelta, date
 
 
+# ── 国家 → 国旗 emoji ──
+COUNTRY_FLAG = {
+    'usa': '🇺🇸', 'united states': '🇺🇸', 'us': '🇺🇸', 'america': '🇺🇸',
+    'uk': '🇬🇧', 'united kingdom': '🇬🇧', 'england': '🇬🇧', 'britain': '🇬🇧',
+    'germany': '🇩🇪', 'deutschland': '🇩🇪',
+    'france': '🇫🇷', 'french': '🇫🇷',
+    'italy': '🇮🇹', 'italia': '🇮🇹',
+    'spain': '🇪🇸', 'españa': '🇪🇸',
+    'netherlands': '🇳🇱', 'holland': '🇳🇱',
+    'belgium': '🇧🇪',
+    'switzerland': '🇨🇭',
+    'sweden': '🇸🇪',
+    'norway': '🇳🇴',
+    'denmark': '🇩🇰',
+    'finland': '🇫🇮',
+    'poland': '🇵🇱',
+    'czech': '🇨🇿', 'czech republic': '🇨🇿',
+    'australia': '🇦🇺',
+    'canada': '🇨🇦',
+    'japan': '🇯🇵',
+    'south korea': '🇰🇷', 'korea': '🇰🇷',
+    'brazil': '🇧🇷',
+    'mexico': '🇲🇽',
+    'uae': '🇦🇪', 'united arab emirates': '🇦🇪',
+    'saudi arabia': '🇸🇦',
+    'south africa': '🇿🇦',
+    'india': '🇮🇳',
+    'singapore': '🇸🇬',
+    'malaysia': '🇲🇾',
+    'thailand': '🇹🇭',
+    'vietnam': '🇻🇳',
+    'indonesia': '🇮🇩',
+    'turkey': '🇹🇷', 'türkiye': '🇹🇷',
+    'russia': '🇷🇺',
+    'china': '🇨🇳',
+}
+
+
+def flag_emoji(country):
+    if not country:
+        return ''
+    c = country.strip().lower()
+    for k, v in COUNTRY_FLAG.items():
+        if k in c or c in k:
+            return v
+    return '🌍'
+
+
 def extract_domain(email_or_website):
     if not email_or_website:
         return None
@@ -13,16 +61,6 @@ def extract_domain(email_or_website):
     if '://' in email_or_website:
         return email_or_website.split('://')[-1].split('/')[0].lower().replace('www.', '')
     return email_or_website.split('/')[0].lower().replace('www.', '')
-
-
-def calculate_auto_score(customer_data):
-    """新客户默认 B 级，后续以用户手动修改为准"""
-    return 50
-
-
-def get_customer_grade_by_score(score):
-    """默认 B 级，用户手动修改的等级不会被覆盖"""
-    return 'B'
 
 
 def get_customer_health(last_follow_up_date):

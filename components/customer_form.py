@@ -17,6 +17,7 @@ def render_new_customer_form():
             contact = st.text_input("联系人")
             email = st.text_input("邮箱")
             phone = st.text_input("电话")
+            whatsapp = st.text_input("WhatsApp")
             country = st.text_input("国家")
         with col2:
             grade = st.selectbox("客户等级", ["A", "B", "C"])
@@ -24,6 +25,7 @@ def render_new_customer_form():
             source = st.text_input("客户来源", placeholder="Google / LinkedIn / 展会...")
             products = st.text_input("主营产品")
             website = st.text_input("官网")
+            linkedin = st.text_input("LinkedIn")
 
         follow_up_date = st.date_input("下次跟进日期", value=datetime.now().date())
         notes = st.text_area("备注")
@@ -36,32 +38,35 @@ def render_new_customer_form():
             data = {
                 'company_name': company.strip(),
                 'contact_person': contact,
-                'email': email, 'phone': phone, 'country': country,
+                'email': email, 'phone': phone, 'whatsapp': whatsapp,
+                'country': country,
                 'customer_grade': grade, 'status': status,
                 'source': source, 'products': products,
-                'website': website, 'notes': notes,
+                'website': website, 'linkedin': linkedin,
+                'notes': notes,
                 'follow_up_date': follow_up_date.strftime('%Y-%m-%d'),
             }
             warns = db.check_protection_conflict(company, contact, email)
             if warns:
                 for w in warns:
                     st.warning(w['message'])
-                if not st.session_state.get('_confirm_protection'):
+                if not st.session_state.get('_cf_confirm_new'):
                     st.info("如果确认无冲突，请再次点击保存")
-                    st.session_state['_confirm_protection'] = True
+                    st.session_state['_cf_confirm_new'] = True
                     return
 
             cid, result = db.add_customer(data)
             if cid:
                 st.success("新建成功")
                 st.session_state['ws_new_customer'] = False
-                st.session_state['_confirm_protection'] = False
+                st.session_state.pop('_cf_confirm_new', None)
                 st.rerun()
             else:
                 st.error(f"失败：{result}")
 
     if st.button("← 返回"):
         st.session_state['ws_new_customer'] = False
+        st.session_state.pop('_cf_confirm_new', None)
         st.rerun()
 
 

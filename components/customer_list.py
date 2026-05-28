@@ -3,55 +3,9 @@ import pandas as pd
 import html
 from datetime import date
 from database.db import Database
+from database.utils import flag_emoji
 
 db = Database()
-
-# ── 国家 → 国旗 ──
-COUNTRY_FLAG = {
-    'usa': '🇺🇸', 'united states': '🇺🇸', 'us': '🇺🇸', 'america': '🇺🇸',
-    'uk': '🇬🇧', 'united kingdom': '🇬🇧', 'england': '🇬🇧', 'britain': '🇬🇧',
-    'germany': '🇩🇪', 'deutschland': '🇩🇪',
-    'france': '🇫🇷', 'french': '🇫🇷',
-    'italy': '🇮🇹', 'italia': '🇮🇹',
-    'spain': '🇪🇸', 'españa': '🇪🇸',
-    'netherlands': '🇳🇱', 'holland': '🇳🇱',
-    'belgium': '🇧🇪',
-    'switzerland': '🇨🇭',
-    'sweden': '🇸🇪',
-    'norway': '🇳🇴',
-    'denmark': '🇩🇰',
-    'finland': '🇫🇮',
-    'poland': '🇵🇱',
-    'czech': '🇨🇿', 'czech republic': '🇨🇿',
-    'australia': '🇦🇺',
-    'canada': '🇨🇦',
-    'japan': '🇯🇵',
-    'south korea': '🇰🇷', 'korea': '🇰🇷',
-    'brazil': '🇧🇷',
-    'mexico': '🇲🇽',
-    'uae': '🇦🇪', 'united arab emirates': '🇦🇪',
-    'saudi arabia': '🇸🇦',
-    'south africa': '🇿🇦',
-    'india': '🇮🇳',
-    'singapore': '🇸🇬',
-    'malaysia': '🇲🇾',
-    'thailand': '🇹🇭',
-    'vietnam': '🇻🇳',
-    'indonesia': '🇮🇩',
-    'turkey': '🇹🇷', 'türkiye': '🇹🇷',
-    'russia': '🇷🇺',
-    'china': '🇨🇳',
-}
-
-
-def _flag(country):
-    if not country:
-        return ''
-    c = country.strip().lower()
-    for k, v in COUNTRY_FLAG.items():
-        if k in c or c in k:
-            return v
-    return '🌍'
 
 
 def render_customer_list(df, selected_id, page):
@@ -88,7 +42,7 @@ def render_customer_list(df, selected_id, page):
         cid = row['id']
         name = html.escape(str(row['company_name'])[:32])
         country = str(row.get('country', '') or '')[:15]
-        flag = _flag(country)
+        flag = flag_emoji(country)
         grade = str(row.get('customer_grade', 'C'))
         grade_tag = html.escape(f"{grade}级" if grade in ('A', 'B', 'C') else grade)
         dev_status = str(row.get('development_status', ''))

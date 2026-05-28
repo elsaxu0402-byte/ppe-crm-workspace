@@ -3,55 +3,9 @@ import pandas as pd
 import html
 from datetime import datetime, date, timedelta
 from database.db import Database
+from database.utils import flag_emoji
 
 db = Database()
-
-# ── 国家 → 国旗 emoji ──
-COUNTRY_FLAG = {
-    'usa': '🇺🇸', 'united states': '🇺🇸', 'us': '🇺🇸', 'america': '🇺🇸',
-    'uk': '🇬🇧', 'united kingdom': '🇬🇧', 'england': '🇬🇧', 'britain': '🇬🇧',
-    'germany': '🇩🇪', 'deutschland': '🇩🇪',
-    'france': '🇫🇷', 'french': '🇫🇷',
-    'italy': '🇮🇹', 'italia': '🇮🇹',
-    'spain': '🇪🇸', 'españa': '🇪🇸',
-    'netherlands': '🇳🇱', 'holland': '🇳🇱',
-    'belgium': '🇧🇪',
-    'switzerland': '🇨🇭',
-    'sweden': '🇸🇪',
-    'norway': '🇳🇴',
-    'denmark': '🇩🇰',
-    'finland': '🇫🇮',
-    'poland': '🇵🇱',
-    'czech': '🇨🇿', 'czech republic': '🇨🇿',
-    'australia': '🇦🇺',
-    'canada': '🇨🇦',
-    'japan': '🇯🇵',
-    'south korea': '🇰🇷', 'korea': '🇰🇷',
-    'brazil': '🇧🇷',
-    'mexico': '🇲🇽',
-    'uae': '🇦🇪', 'united arab emirates': '🇦🇪',
-    'saudi arabia': '🇸🇦',
-    'south africa': '🇿🇦',
-    'india': '🇮🇳',
-    'singapore': '🇸🇬',
-    'malaysia': '🇲🇾',
-    'thailand': '🇹🇭',
-    'vietnam': '🇻🇳',
-    'indonesia': '🇮🇩',
-    'turkey': '🇹🇷', 'türkiye': '🇹🇷',
-    'russia': '🇷🇺',
-    'china': '🇨🇳',
-}
-
-
-def _flag(country):
-    if not country:
-        return ''
-    c = country.strip().lower()
-    for k, v in COUNTRY_FLAG.items():
-        if k in c or c in k:
-            return v
-    return '🌍'
 
 
 def render_home_page():
@@ -176,6 +130,9 @@ def render_home_page():
     secondary_list = []
 
     for _, row in df.iterrows():
+        # 已标记为不合适的客户不参与跟进提醒
+        if str(row.get('development_status', '')).strip() == '不合适':
+            continue
         cid = row['id']
         name = row['company_name']
         country = str(row.get('country', '') or '')
@@ -267,7 +224,7 @@ def render_home_page():
             overdue_color = "#dc2626" if is_overdue else "#d97706"
 
             follow_display = c['follow_up_date'] if c['follow_up_date'] else '—'
-            flag = _flag(c['country'])
+            flag = flag_emoji(c['country'])
 
             st.markdown(
                 f'<div class="urgent-row" style="background:{bg};border-left-color:{border};">'
@@ -284,47 +241,32 @@ def render_home_page():
                 unsafe_allow_html=True,
             )
 
-            btn_cols = st.columns([1, 1])
-            with btn_cols[0]:
+            col1, col2 = st.columns([1, 1])
+            with col1:
                 if st.button("去处理 →", key=f"go_{c['id']}", use_container_width=True):
                     st.session_state['current_page'] = "客户工作台"
                     st.session_state['ws_selected_id'] = c['id']
                     st.rerun()
-            with btn_cols[1]:
-                done_key = f"_show_done_{c['id']}"
-                if st.session_state.get(done_key, False):
-                    if st.button("✕ 取消", key=f"cancel_done_{c['id']}", use_container_width=True):
-                        st.session_state[done_key] = False
-                        st.rerun()
-                else:
-                    if st.button("✓ 已跟进", key=f"done_btn_{c['id']}", use_container_width=True):
-                        st.session_state[done_key] = True
-                        st.rerun()
-
-            if st.session_state.get(f"_show_done_{c['id']}", False):
-                with st.container():
-                    cols = st.columns([2, 3, 1])
-                    with cols[0]:
-                        ev_type = st.selectbox(
-                            "跟进方式",
-                            ["跟进邮件", "电话沟通", "WhatsApp", "客户回复", "样品沟通", "其他"],
-                            key=f"ev_{c['id']}", label_visibility="collapsed"
-                        )
-                    with cols[1]:
-                        note = st.text_input(
-                            "备注", key=f"nt_{c['id']}",
-                            placeholder="已发跟进邮件 / 电话未接通…",
-                            label_visibility="collapsed"
-                        )
-                    with cols[2]:
-                        if st.button("✓ 确认", key=f"cfm_{c['id']}", type="primary", use_container_width=True):
+            with col2:
+                with st.popover("✓ 已跟进", use_container_width=True):
+                    with st.form(key=f"pop_follow_{c['id']}", clear_on_submit=True):
+                        ev_type = st.selectbox("跟进方式",
+                                               ["跟进邮件", "电话沟通", "WhatsApp", "客户回复", "样品沟通", "其他"])
+                        note = st.text_input("备注", placeholder="已发跟进邮件 / 电话未接通…")
+                        sub1, sub2 = st.columns(2)
+                        with sub1:
+                            submitted = st.form_submit_button("✓ 确认", type="primary", use_container_width=True)
+                        with sub2:
+                            cancelled = st.form_submit_button("取消", use_container_width=True)
+                        if submitted:
                             ok, err = db.mark_followup_done(c['id'], ev_type, note)
                             if ok:
-                                st.session_state[done_key] = False
-                                st.success(f"✓ {c['name']} 已跟进")
+                                st.success("已记录！")
                                 st.rerun()
                             else:
                                 st.error(f"操作失败：{err}")
+                        if cancelled:
+                            st.rerun()
     else:
         st.success("🎉 今天没有待处理的客户，干得漂亮！")
 
@@ -344,7 +286,7 @@ def render_home_page():
 
         for c in secondary_list:
             follow_display = c['follow_up_date'] if c['follow_up_date'] else '—'
-            flag = _flag(c['country'])
+            flag = flag_emoji(c['country'])
 
             st.markdown(
                 f'<div class="secondary-row">'
@@ -370,3 +312,4 @@ def render_home_page():
         '去「客户工作台」查看全部客户 · 去「设置」管理团队和备份数据</span>',
         unsafe_allow_html=True,
     )
+

@@ -172,4 +172,8 @@ def render_backup_tab():
             f.write(uploaded.getbuffer())
         if st.button("🔄 恢复", type="primary"):
             ok, msg = db.restore_data(tmp_path)
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
             st.success(f"✅ {msg}" if ok else f"❌ {msg}")

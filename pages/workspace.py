@@ -22,7 +22,7 @@ def render_workspace():
         return
 
     # ── 顶部操作栏 ──
-    c1, c2, c3, c4, c5 = st.columns([2.2, 1.5, 1, 1, 1])
+    c1, c2, c3, c4, c5, c6 = st.columns([1.8, 1.2, 1.2, 1, 1, 1])
     with c1:
         search_key = st.text_input("🔍 搜索", placeholder="公司 / 联系人 / 邮箱 / 电话 / 国家 / 产品",
                                    label_visibility="collapsed")
@@ -31,14 +31,24 @@ def render_workspace():
         country_filter = st.selectbox("国家", ["全部"] + [c for c in all_countries if c.strip()],
                                       label_visibility="collapsed")
     with c3:
+        all_months = sorted(df['batch_month'].dropna().unique(), reverse=True) if not df.empty else []
+        months_opt = ["全部"] + [m for m in all_months] + ["未分组"]
+        active_month = st.session_state.get('ws_filter_month', '全部')
+        month_filter = st.selectbox("月份", months_opt, index=months_opt.index(active_month) if active_month in months_opt else 0,
+                                    label_visibility="collapsed", key="month_filter_ws")
+        if month_filter != active_month:
+            st.session_state['ws_filter_month'] = month_filter
+            st.session_state['ws_page'] = 0
+            st.rerun()
+    with c4:
         if st.button("➕ 新建客户", type="primary", use_container_width=True):
             st.session_state['ws_new_customer'] = True
             st.rerun()
-    with c4:
+    with c5:
         if st.button("📥 批量导入", use_container_width=True):
             st.session_state['ws_show_import'] = True
             st.rerun()
-    with c5:
+    with c6:
         is_batch = st.session_state.get('ws_batch_mode', False)
         label = "☑ 批量操作" if not is_batch else "✕ 退出批量"
         if st.button(label, use_container_width=True):
@@ -89,6 +99,11 @@ def render_workspace():
         ]
     if country_filter != "全部":
         df = df[df['country'] == country_filter]
+    month_filter = st.session_state.get('ws_filter_month', '全部')
+    if month_filter == "未分组":
+        df = df[df['batch_month'].isna() | (df['batch_month'] == '')]
+    elif month_filter != "全部":
+        df = df[df['batch_month'] == month_filter]
     if active_tag != "全部":
         if active_tag in ("A级", "B级", "C级"):
             df = df[df['customer_grade'] == active_tag[0]]
@@ -108,6 +123,14 @@ def render_workspace():
     left_col, right_col = st.columns([0.38, 0.62])
     selected_id = st.session_state.get('ws_selected_id')
     page = st.session_state.get('ws_page', 0)
+
+    # 自动定位到选中客户所在页码
+    if selected_id and selected_id in df['id'].values:
+        idx = df[df['id'] == selected_id].index[0]
+        correct_page = idx // 10
+        if page != correct_page:
+            page = correct_page
+            st.session_state['ws_page'] = page
 
     with left_col:
         render_customer_list(df, selected_id, page)
