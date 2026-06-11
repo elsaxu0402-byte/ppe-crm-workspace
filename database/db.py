@@ -5,6 +5,9 @@ import pandas as pd
 from datetime import datetime, timedelta, date
 from database import utils
 from database.data import PRODUCT_RULES, TIMEZONE_MAP, CULTURE_GUIDE, CN_COUNTRY_MAP
+from database.holiday_data import HOLIDAY_CALENDAR, COUNTRY_FLAGS, LUNCH_BREAK_COUNTRIES
+from database.calendar_service import CalendarService
+from database.timeline_service import TimelineService
 
 class Database:
     _PRODUCT_RULES = PRODUCT_RULES
@@ -16,6 +19,10 @@ class Database:
         self.db_path = "ppe_customers.db"
         self._ready = False
         self._init_error = None
+        self._calendar_service = CalendarService(
+            self._TIMEZONE_MAP, self._CN_COUNTRY_MAP, self._CULTURE_GUIDE
+        )
+        self._timeline_service = TimelineService(self)
         self._ensure_ready()
 
     def _ensure_ready(self):
@@ -71,7 +78,12 @@ class Database:
                     development_status TEXT DEFAULT '初次开发',
                     source TEXT DEFAULT 'Google',
                     last_follow_up_date DATE,
-                    batch_month TEXT
+                    batch_month TEXT,
+                    auto_score INTEGER DEFAULT 0,
+                    reply_status TEXT DEFAULT '',
+                    focused INTEGER DEFAULT 0,
+                    archived INTEGER DEFAULT 0,
+                    collision_status TEXT DEFAULT '无'
                 )
             """)
 
@@ -83,7 +95,12 @@ class Database:
                 ('development_status', 'TEXT', '初次开发'),
                 ('source', 'TEXT', 'Google'),
                 ('last_follow_up_date', 'DATE', None),
-                ('batch_month', 'TEXT', None)
+                ('batch_month', 'TEXT', None),
+                ('auto_score', 'INTEGER', 0),
+                ('reply_status', 'TEXT', ''),
+                ('focused', 'INTEGER', 0),
+                ('archived', 'INTEGER', 0),
+                ('collision_status', 'TEXT', '无'),
             ]
             for col, typ, default in new_columns:
                 if col not in existing_columns:
@@ -95,6 +112,24 @@ class Database:
             # 迁移：已有客户自动归入当前月份
             cur_month = datetime.now().strftime('%Y-%m')
             cursor.execute("UPDATE customers SET batch_month = ? WHERE batch_month IS NULL", (cur_month,))
+
+            # 迁移：已有客户 backfill collision_status（之前版本未设置此字段）
+            cursor.execute("""
+                UPDATE customers SET collision_status = '疑似重复'
+                WHERE (collision_status IS NULL OR collision_status = '无')
+                AND id IN (SELECT DISTINCT customer_id FROM follow_up_timeline WHERE event_type = '冲突提醒')
+            """)
+            cursor.execute("""
+                UPDATE customers SET collision_status = '撞客户警告'
+                WHERE (collision_status IS NULL OR collision_status = '无')
+                AND id IN (SELECT DISTINCT customer_id FROM follow_up_timeline WHERE event_type = '撞客户警告')
+            """)
+
+            # 迁移：co_worker_customers 添加 last_result 列
+            try:
+                cursor.execute("ALTER TABLE co_worker_customers ADD COLUMN last_result TEXT")
+            except Exception:
+                pass
 
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS email_history (
@@ -157,6 +192,7 @@ class Database:
                     contact_person TEXT,
                     email TEXT,
                     notes TEXT,
+                    last_result TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
@@ -361,7 +397,7 @@ C级客户标准：
                 'country', 'website', 'linkedin', 'industry', 'products',
                 'source', 'development_status', 'notes',
                 'customer_grade', 'last_follow_up_date', 'assigned_to', 'status',
-                'batch_month'
+                'batch_month', 'focused'
             ]
 
             if 'last_follow_up_date' not in customer_data or not customer_data.get('last_follow_up_date'):
@@ -369,6 +405,7 @@ C级客户标准：
             customer_data.setdefault('assigned_to', 'Elsa')
             customer_data.setdefault('status', '正在跟进')
             customer_data.setdefault('batch_month', datetime.now().strftime('%Y-%m'))
+            customer_data.setdefault('focused', 0)
 
             clean_data = {k: customer_data.get(k, '') for k in fixed_fields}
 
@@ -410,6 +447,9 @@ C级客户标准：
                     INSERT INTO follow_up_timeline (customer_id, event_type, event_content)
                     VALUES (?, ?, ?)
                 """, (customer_id, "冲突提醒", conflict_msg))
+                cursor.execute("""
+                    UPDATE customers SET collision_status = ? WHERE id = ?
+                """, ('疑似重复', customer_id))
 
             # 保护检查
             try:
@@ -424,6 +464,9 @@ C级客户标准：
                             INSERT INTO follow_up_timeline (customer_id, event_type, event_content)
                             VALUES (?, ?, ?)
                         """, (customer_id, "撞客户警告", pw['message']))
+                    cursor.execute("""
+                        UPDATE customers SET collision_status = ? WHERE id = ?
+                    """, ('撞客户警告', customer_id))
             except Exception:
                 pass
 
@@ -456,6 +499,7 @@ C级客户标准：
         updated_count = 0
         error_count = 0
         first_error = None
+        imported_ids = []
 
         def clean_text(val):
             if not val:
@@ -504,43 +548,60 @@ C级客户标准：
             cid, result = self.add_customer(data)
             if cid:
                 success_count += 1
+                imported_ids.append(cid)
             elif result and isinstance(result, str) and '重复' in result:
-                # 重复客户但表格里标了开发进度 → 更新已有客户的记录
-                dev_status = data.get('development_status', '')
-                is_followed_up = (
-                    dev_status in ('已报价', '样品阶段', '已成交')
-                    or '已发' in dev_status
-                    or '已加whatsapp' in dev_status
-                )
-                if is_followed_up:
-                    try:
-                        _, dup_conflicts = self.check_customer_conflict(data)
-                        if dup_conflicts and dup_conflicts[0].get('customer_id'):
-                            eid = dup_conflicts[0]['customer_id']
-                            conn = self.get_connection()
-                            cursor = conn.cursor()
+                # 重复客户 → 用导入的数据更新已有客户（覆盖非空字段）
+                try:
+                    _, dup_conflicts = self.check_customer_conflict(data)
+                    if dup_conflicts and dup_conflicts[0].get('customer_id'):
+                        eid = dup_conflicts[0]['customer_id']
+                        conn = self.get_connection()
+                        cursor = conn.cursor()
+
+                        update_fields = []
+                        update_values = []
+                        for f in ['development_status', 'customer_grade', 'contact_person',
+                                   'phone', 'whatsapp', 'email', 'website', 'linkedin',
+                                   'products', 'industry', 'country', 'source', 'notes']:
+                            v = data.get(f, '')
+                            if v:
+                                update_fields.append(f)
+                                update_values.append(v)
+
+                        if update_fields:
                             now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-                            cursor.execute("""
-                                UPDATE customers SET development_status = ?, updated_at = ?
-                                WHERE id = ?
-                            """, (dev_status, now, eid))
+                            update_fields.append('updated_at')
+                            update_values.append(now)
+                            set_clause = ', '.join([f"{f} = ?" for f in update_fields])
+                            update_values.append(eid)
+                            cursor.execute(
+                                f"UPDATE customers SET {set_clause} WHERE id = ?",
+                                update_values
+                            )
+
+                        # 记录更新到时间轴
+                        changed = [f for f in ['development_status', 'customer_grade', 'contact_person',
+                                                'phone', 'whatsapp', 'products', 'industry', 'country', 'notes']
+                                   if data.get(f, '')]
+                        if changed:
                             cursor.execute("""
                                 INSERT INTO follow_up_timeline (customer_id, event_type, event_content)
                                 VALUES (?, ?, ?)
                             """, (eid, "客户更新",
-                                  f"导入更新：开发进度已标记为「{dev_status}」"))
-                            conn.commit()
-                            conn.close()
-                            updated_count += 1
-                            continue
-                    except Exception:
-                        pass
+                                  f"导入更新：{', '.join(changed)} 已同步"))
+
+                        conn.commit()
+                        conn.close()
+                        updated_count += 1
+                        continue
+                except Exception:
+                    pass
                 duplicate_count += 1
             else:
                 error_count += 1
                 if first_error is None and isinstance(result, str):
                     first_error = result
-        return success_count, duplicate_count, updated_count, error_count, first_error
+        return success_count, duplicate_count, updated_count, error_count, first_error, imported_ids
 
     ALLOWED_CUSTOMER_FIELDS = frozenset({
         'company_name', 'contact_person', 'email', 'phone', 'whatsapp',
@@ -549,6 +610,7 @@ C级客户标准：
         'customer_grade', 'last_follow_up_date', 'assigned_to', 'status',
         'batch_month', 'follow_up_date', 'updated_at', 'owner_department',
         'sample_status', 'sample_send_date', 'sample_tracking_number', 'sample_feedback',
+        'focused', 'archived', 'collision_status',
     })
 
     def update_customer(self, customer_id, customer_data, current_user='Elsa'):
@@ -616,43 +678,10 @@ C级客户标准：
             return pd.DataFrame(), str(e)
 
     def add_timeline_event(self, customer_id, event_type, event_content):
-        try:
-            conn = self.get_connection()
-            cursor = conn.cursor()
-            cursor.execute("""
-                INSERT INTO follow_up_timeline (customer_id, event_type, event_content)
-                VALUES (?, ?, ?)
-            """, (customer_id, event_type, event_content))
-            cursor.execute("""
-                UPDATE customers SET last_follow_up_date = ? WHERE id = ?
-            """, (datetime.now().strftime('%Y-%m-%d'), customer_id))
-            conn.commit()
-            conn.close()
-            return True, None
-        except Exception as e:
-            return False, str(e)
+        return self._timeline_service.add_event(customer_id, event_type, event_content)
 
     def get_customer_follow_up_stats(self, customer_id):
-        """获取客户跟进统计"""
-        try:
-            tl_df, _ = self.get_customer_timeline(customer_id)
-            total = len(tl_df)
-            email_count = len(tl_df[tl_df['event_type'] == '生成邮件']) if not tl_df.empty else 0
-            research_count = len(tl_df[tl_df['event_type'] == '背调完成']) if not tl_df.empty else 0
-            last_contact = None
-            if not tl_df.empty:
-                try:
-                    last_contact = pd.to_datetime(tl_df.iloc[0]['created_at'])
-                except Exception:
-                    pass
-            fc = tl_df[tl_df['event_type'] == '跟进邮件'].shape[0] if not tl_df.empty else 0
-            return {
-                'total_events': total, 'email_count': email_count,
-                'research_count': research_count, 'follow_up_count': fc,
-                'last_contact': last_contact,
-            }, None
-        except Exception as e:
-            return None, str(e)
+        return self._timeline_service.get_follow_up_stats(customer_id)
 
     def get_all_customers_with_stats(self):
         """获取所有客户并附带跟进次数和最后活动时间"""
@@ -673,6 +702,111 @@ C级客户标准：
             return df, None
         except Exception as e:
             return pd.DataFrame(), str(e)
+
+    def get_monthly_funnel_stats(self):
+        """首页漏斗统计：本月新增、作战名单、回复/报价/样品/成交"""
+        try:
+            conn = self.get_connection()
+            total = pd.read_sql("SELECT COUNT(*) as c FROM customers", conn).iloc[0]['c']
+            cur_month = datetime.now().strftime('%Y-%m')
+            monthly_new = pd.read_sql(
+                "SELECT COUNT(*) as c FROM customers WHERE batch_month=?", conn, params=[cur_month]
+            ).iloc[0]['c']
+            focused = pd.read_sql(
+                "SELECT COUNT(*) as c FROM customers WHERE focused=1 AND archived=0", conn
+            ).iloc[0]['c']
+            replied = pd.read_sql(
+                "SELECT COUNT(*) as c FROM customers WHERE reply_status='已回复'", conn
+            ).iloc[0]['c']
+            quoted = pd.read_sql(
+                "SELECT COUNT(*) as c FROM customers WHERE reply_status='已报价'", conn
+            ).iloc[0]['c']
+            sampled = pd.read_sql(
+                "SELECT COUNT(*) as c FROM customers WHERE reply_status='已寄样'", conn
+            ).iloc[0]['c']
+            closed = pd.read_sql(
+                "SELECT COUNT(*) as c FROM customers WHERE reply_status='已成交'", conn
+            ).iloc[0]['c']
+            conn.close()
+            active = focused or 1
+            return {
+                'monthly_new': monthly_new,
+                'focused_count': focused,
+                'total_all': total,
+                'replied': replied,
+                'reply_rate': round(replied / active * 100, 1),
+                'quoted': quoted,
+                'quote_rate': round(quoted / active * 100, 1),
+                'sampled': sampled,
+                'sample_rate': round(sampled / active * 100, 1),
+                'closed': closed,
+            }
+        except Exception as e:
+            return {'monthly_new': 0, 'focused_count': 0, 'total_all': 0,
+                    'replied': 0, 'reply_rate': 0, 'quoted': 0, 'quote_rate': 0,
+                    'sampled': 0, 'sample_rate': 0, 'closed': 0}
+
+    def get_today_priority_customers(self, limit=10):
+        """首页 Top N 紧急客户：逾期/今日跟进 + 当地时区状态"""
+        try:
+            conn = self.get_connection()
+            df = pd.read_sql(
+                "SELECT * FROM customers WHERE focused=1 AND archived=0"
+                " AND (development_status IS NULL OR development_status != '不合适')"
+                " AND (collision_status IS NULL OR collision_status = '无')"
+                " ORDER BY customer_grade ASC, last_follow_up_date ASC LIMIT ?",
+                conn, params=[limit * 3]
+            )
+            conn.close()
+        except Exception:
+            return []
+
+        results = []
+        today = date.today()
+        for _, row in df.iterrows():
+            cid = row['id']
+            fud = row.get('follow_up_date')
+            manual_due = None
+            if fud and pd.notna(fud):
+                try:
+                    manual_due = pd.to_datetime(fud).date()
+                except Exception:
+                    pass
+
+            next_date, next_ref = self.calculate_next_follow_up(cid)
+
+            due_date = manual_due or next_date
+            if not due_date:
+                continue
+
+            is_urgent = due_date <= today
+            if not is_urgent and (due_date - today).days > 3:
+                continue
+
+            country = str(row.get('country', '') or '')
+            flag = utils.flag_emoji(country)
+            local_time = "--:--"
+            work_status = ""
+            try:
+                lt, ws, _ = self._calendar_service.get_country_local_time(
+                    country.lower().strip(), LUNCH_BREAK_COUNTRIES
+                )
+                local_time, work_status = lt, ws
+            except Exception:
+                pass
+
+            state = "🔴 HOT" if is_urgent else "🟡 WARM"
+            results.append({
+                'id': cid, 'state': state, 'flag': flag,
+                'company_name': row['company_name'],
+                'reply_status': row.get('reply_status', '') or '',
+                'grade': row.get('customer_grade', 'C'),
+                'local_time': local_time, 'work_status': work_status,
+                'reference': next_ref or '',
+            })
+            if len(results) >= limit:
+                break
+        return results
 
     def get_customer_health(self, last_follow_up_date):
         return utils.get_customer_health(last_follow_up_date)
@@ -705,82 +839,13 @@ C级客户标准：
         return results
 
     def get_timezone_advice(self, country):
-        """根据国家获取时区、DST、最佳发送窗口等完整建议"""
-        if not country:
-            return None
-        cl = country.lower().strip()
-        matched_key = None
-        for key in self._TIMEZONE_MAP:
-            if key in cl or cl in key:
-                matched_key = key
-                break
-        if not matched_key:
-            if any(eu in cl for eu in ['europe', 'europa']):
-                matched_key = 'germany'
-            else:
-                return None
-
-        base_utc, has_dst, dst_utc, label = self._TIMEZONE_MAP[matched_key]
-
-        today = date.today()
-        is_dst = has_dst and utils.is_dst_season(today)
-        current_utc = dst_utc if is_dst else base_utc
-
-        # 客户当地最佳发送窗口：09:00 - 11:00
-        local_start_h, local_end_h = 9, 11
-
-        def _utc_to_cst(utc_offset, local_hour):
-            """将客户当地小时转为北京时间"""
-            cst_h = (local_hour - utc_offset + 8) % 24
-            return int(cst_h)
-
-        cst_start = _utc_to_cst(current_utc, local_start_h)
-        cst_end = _utc_to_cst(current_utc, local_end_h)
-
-        # 格式化北京区间
-        def _fmt(h):
-            return f"{h:02d}:00"
-
-        cst_range = f"{_fmt(cst_start)} - {_fmt(cst_end)}"
-
-        # DST 文字说明
-        dst_text = ''
-        if has_dst:
-            if is_dst:
-                dst_text = f'[夏令时] 当前 UTC+{dst_utc}，非夏令时 UTC+{base_utc}（每年3月-10月）'
-            else:
-                dst_text = f'[冬令时] 当前 UTC+{base_utc}，夏令时 UTC+{dst_utc}（3月-10月）'
-
-        # 客户当地当前时间（近似）
-        import datetime as dt
-        now_utc = dt.datetime.now(dt.timezone.utc)
-        local_now = now_utc.hour + current_utc
-        local_now_str = f"{(int(local_now) % 24):02d}:{now_utc.minute:02d}（约）"
-
-        return {
-            'utc': current_utc,
-            'base_utc': base_utc,
-            'is_dst': is_dst,
-            'label': label,
-            'cst_range': cst_range,
-            'local_window': f"{local_start_h}:00 - {local_end_h}:00",
-            'dst_text': dst_text,
-            'local_now': local_now_str,
-        }
+        return self._calendar_service.get_timezone_advice(country)
 
     def get_cultural_advice(self, country):
-        if not country:
-            return None
-        cl = country.lower().strip()
-        # 直接匹配英文键
-        for key in self._CULTURE_GUIDE:
-            if key in cl or cl in key:
-                return self._CULTURE_GUIDE[key]
-        # 匹配中文名
-        for cn, en in self._CN_COUNTRY_MAP.items():
-            if cn in cl or cl in cn:
-                return self._CULTURE_GUIDE.get(en)
-        return None
+        return self._calendar_service.get_cultural_advice(country)
+
+    def get_upcoming_holidays(self, customer_df=None, days=14):
+        return self._calendar_service.get_upcoming_holidays(customer_df, days=days)
 
     def calculate_next_follow_up(self, customer_id):
         """根据SOP节奏计算下次跟进日期"""
@@ -830,66 +895,13 @@ C级客户标准：
             return last_contact + timedelta(days=90), "季度轻触达，90天后"
 
     def get_customer_timeline(self, customer_id):
-        try:
-            conn = self.get_connection()
-            df = pd.read_sql("""
-                SELECT * FROM follow_up_timeline
-                WHERE customer_id = ?
-                ORDER BY created_at DESC
-            """, conn, params=(customer_id,))
-            conn.close()
-            return df, None
-        except Exception as e:
-            return pd.DataFrame(), str(e)
+        return self._timeline_service.get_timeline(customer_id)
 
     def add_email_history(self, customer_id, subject, content):
-        try:
-            conn = self.get_connection()
-            cursor = conn.cursor()
-            cursor.execute("SELECT MAX(version) FROM email_history WHERE customer_id = ?", (customer_id,))
-            max_version = cursor.fetchone()[0]
-            version = (max_version or 0) + 1
-            cursor.execute("""
-                INSERT INTO email_history (customer_id, version, email_subject, email_content)
-                VALUES (?, ?, ?, ?)
-            """, (customer_id, version, subject, content))
-            cursor.execute("""
-                INSERT INTO follow_up_timeline (customer_id, event_type, event_content)
-                VALUES (?, ?, ?)
-            """, (customer_id, "生成邮件", f"AI开发邮件 v{version} 已保存"))
-            cursor.execute("""
-                UPDATE customers SET last_follow_up_date = ? WHERE id = ?
-            """, (datetime.now().strftime('%Y-%m-%d'), customer_id))
-            conn.commit()
-            conn.close()
-            return version, None
-        except Exception as e:
-            return None, str(e)
+        return self._timeline_service.add_email_history(customer_id, subject, content)
 
     def record_follow_up(self, customer_id, subject, content):
-        """记录跟进邮件到历史和时间轴"""
-        try:
-            conn = self.get_connection()
-            cursor = conn.cursor()
-            cursor.execute("SELECT MAX(version) FROM email_history WHERE customer_id = ?", (customer_id,))
-            max_v = cursor.fetchone()[0]
-            version = (max_v or 0) + 1
-            cursor.execute("""
-                INSERT INTO email_history (customer_id, version, email_subject, email_content)
-                VALUES (?, ?, ?, ?)
-            """, (customer_id, version, subject, content))
-            cursor.execute("""
-                INSERT INTO follow_up_timeline (customer_id, event_type, event_content)
-                VALUES (?, ?, ?)
-            """, (customer_id, "跟进邮件", f"跟进邮件 v{version} 已保存"))
-            cursor.execute("""
-                UPDATE customers SET last_follow_up_date = ? WHERE id = ?
-            """, (datetime.now().strftime('%Y-%m-%d'), customer_id))
-            conn.commit()
-            conn.close()
-            return version, None
-        except Exception as e:
-            return None, str(e)
+        return self._timeline_service.record_follow_up(customer_id, subject, content)
 
     def mark_followup_done(self, customer_id, event_type="跟进邮件", event_content=""):
         """一键已跟进：记录跟进事件 + 计算SOP下次日期 + 更新跟进日期"""
@@ -928,17 +940,7 @@ C级客户标准：
             return False, str(e)
 
     def get_email_history(self, customer_id):
-        try:
-            conn = self.get_connection()
-            df = pd.read_sql("""
-                SELECT * FROM email_history
-                WHERE customer_id = ?
-                ORDER BY version DESC
-            """, conn, params=(customer_id,))
-            conn.close()
-            return df, None
-        except Exception as e:
-            return pd.DataFrame(), str(e)
+        return self._timeline_service.get_email_history(customer_id)
 
     def get_setting(self, key):
         try:
@@ -998,14 +1000,14 @@ C级客户标准：
             return False, str(e)
 
     # ===== 撞客户保护名单 =====
-    def add_co_worker_customer(self, co_worker_name, company_name='', contact_person='', email='', notes=''):
+    def add_co_worker_customer(self, co_worker_name, company_name='', contact_person='', email='', notes='', last_result=''):
         try:
             conn = self.get_connection()
             cursor = conn.cursor()
             cursor.execute("""
-                INSERT INTO co_worker_customers (co_worker_name, company_name, contact_person, email, notes)
-                VALUES (?, ?, ?, ?, ?)
-            """, (co_worker_name.strip(), company_name.strip(), contact_person.strip(), email.strip(), notes))
+                INSERT INTO co_worker_customers (co_worker_name, company_name, contact_person, email, notes, last_result)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (co_worker_name.strip(), company_name.strip(), contact_person.strip(), email.strip(), notes, last_result))
             conn.commit()
             conn.close()
             return True, None
@@ -1056,13 +1058,13 @@ C级客户标准：
 
             if c_name and r_name and c_name == r_name:
                 level = 'danger'
-                msg = f'🔴 公司名与 {coworker} 的客户撞车！该公司已在 {coworker} 名下'
+                msg = f'🔴 [{company_name}] 公司名与 {coworker} 的客户撞车！该公司已在 {coworker} 名下'
             elif c_person and r_person and c_person == r_person:
                 level = 'danger'
-                msg = f'🔴 联系人「{contact_person}」与 {coworker} 的客户联系人一致！'
+                msg = f'🔴 [{company_name}] 联系人「{contact_person}」与 {coworker} 的客户联系人一致！'
             elif c_email and r_email and c_email == r_email:
                 level = 'danger'
-                msg = f'🔴 邮箱与 {coworker} 的客户邮箱一致！'
+                msg = f'🔴 [{company_name}] 邮箱与 {coworker} 的客户邮箱一致！'
 
             if level:
                 warnings.append({'level': level, 'message': msg, 'co_worker': coworker})
@@ -1083,14 +1085,14 @@ C级客户标准：
         try:
             df = pd.read_excel(xls, sheet_name=sheet_name)
         except Exception as e:
-            return 0, 0, 0, 0, [], str(e)
+            return 0, 0, 0, 0, [], str(e), []
         # 交给原有的导入逻辑
         return self._batch_import_with_protection(df, batch_month=batch_month)
 
     def _batch_import_with_protection(self, df, batch_month=None):
         """导入 DataFrame 并检查每个客户的撞客户风险"""
         # 先正常导入
-        s, d, u, e, err = self.batch_import_customers(df, batch_month=batch_month)
+        s, d, u, e, err, imported_ids = self.batch_import_customers(df, batch_month=batch_month)
         # 再对导入的每行跑保护检查
         all_warnings = []
         for _, row in df.iterrows():
@@ -1114,7 +1116,7 @@ C级客户标准：
                     all_warnings.extend(warns)
                 except Exception:
                     pass
-        return s, d, u, e, all_warnings, err
+        return s, d, u, e, all_warnings, err, imported_ids
 
     def sync_batch_removals(self, batch_month, imported_company_names):
         """将同月客户中未出现在本次导入名单的标记为「不合适」，返回标记数量"""
@@ -1165,10 +1167,13 @@ C级客户标准：
 
             tables = {
                 'customers': "SELECT * FROM customers ORDER BY id",
+                'co_worker_customers': "SELECT * FROM co_worker_customers ORDER BY id",
+                'team_members': "SELECT * FROM team_members ORDER BY id",
                 'email_templates': "SELECT * FROM email_templates ORDER BY id",
                 'email_history': "SELECT * FROM email_history ORDER BY id",
                 'follow_up_timeline': "SELECT * FROM follow_up_timeline ORDER BY id",
                 'system_settings': "SELECT * FROM system_settings ORDER BY id",
+                'knowledge_base': "SELECT * FROM knowledge_base ORDER BY id",
             }
 
             with pd.ExcelWriter(backup_path, engine='openpyxl') as writer:
@@ -1243,6 +1248,44 @@ C级客户标准：
                         cursor.execute(
                             "INSERT OR REPLACE INTO system_settings (setting_key, setting_value) VALUES (?, ?)",
                             (key, value)
+                        )
+
+            # 恢复：私海名单
+            coworker_df = pd.read_excel(xls, sheet_name='co_worker_customers') if 'co_worker_customers' in xls.sheet_names else pd.DataFrame()
+            coworker_valid = get_valid_columns('co_worker_customers')
+            cursor.execute("DELETE FROM co_worker_customers")
+            if not coworker_df.empty:
+                for _, row in coworker_df.iterrows():
+                    d = row_to_dict(row, coworker_valid)
+                    if not d.get('co_worker_name'):
+                        continue
+                    cursor.execute(
+                        "INSERT INTO co_worker_customers (co_worker_name, company_name, contact_person, email, notes, last_result) VALUES (?, ?, ?, ?, ?, ?)",
+                        (d['co_worker_name'], d.get('company_name'), d.get('contact_person'), d.get('email'), d.get('notes'), d.get('last_result'))
+                    )
+
+            # 恢复：团队成员
+            member_df = pd.read_excel(xls, sheet_name='team_members') if 'team_members' in xls.sheet_names else pd.DataFrame()
+            member_valid = get_valid_columns('team_members')
+            cursor.execute("DELETE FROM team_members")
+            if not member_df.empty:
+                for _, row in member_df.iterrows():
+                    d = row_to_dict(row, member_valid)
+                    name = d.get('name')
+                    if name:
+                        cursor.execute("INSERT INTO team_members (name) VALUES (?)", (name,))
+
+            # 恢复：知识库
+            kb_df = pd.read_excel(xls, sheet_name='knowledge_base') if 'knowledge_base' in xls.sheet_names else pd.DataFrame()
+            kb_valid = get_valid_columns('knowledge_base')
+            cursor.execute("DELETE FROM knowledge_base")
+            if not kb_df.empty:
+                for _, row in kb_df.iterrows():
+                    d = row_to_dict(row, kb_valid)
+                    if d.get('title'):
+                        cursor.execute(
+                            "INSERT INTO knowledge_base (category, title, content) VALUES (?, ?, ?)",
+                            (d.get('category'), d['title'], d.get('content'))
                         )
 
             if not templates_df.empty:

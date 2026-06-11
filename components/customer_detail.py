@@ -1,9 +1,133 @@
 import streamlit as st
 import html
 from datetime import datetime, date, timedelta
+from database.data import REPLY_STATUS_OPTIONS
 from database.db import Database
 
 db = Database()
+
+
+def _render_focus_area(customer):
+    """V5.1: 回复状态 / 作战名单 / 归档 / 撞单标记 操作区"""
+    cid = customer['id']
+    current_reply = str(customer.get('reply_status', '待开发') or '待开发')
+    current_focused = int(customer.get('focused', 0) or 0)
+    current_archived = int(customer.get('archived', 0) or 0)
+    current_collision = str(customer.get('collision_status', '无') or '无')
+
+    st.markdown('<div style="background:#f8fafc;padding:0.6rem 0.8rem;border-radius:8px;border:1px solid #eef1f5;margin-top:6px;">', unsafe_allow_html=True)
+    with st.container():
+        fc1, fc2, fc3, fc4 = st.columns([2, 1.2, 1.2, 1.5])
+        with fc1:
+            new_reply = st.selectbox(
+                "回复状态", REPLY_STATUS_OPTIONS,
+                index=REPLY_STATUS_OPTIONS.index(current_reply) if current_reply in REPLY_STATUS_OPTIONS else 0,
+                key=f"rs_{cid}", label_visibility="collapsed")
+            if new_reply != current_reply:
+                db.update_customer(cid, {'reply_status': new_reply})
+                db.add_timeline_event(cid, "更新信息", f"回复状态：{current_reply} → {new_reply}")
+                st.rerun()
+        with fc2:
+            if current_focused:
+                if st.button("⭐ 作战中", key=f"focus_on_{cid}", use_container_width=True):
+                    db.update_customer(cid, {'focused': 0})
+                    st.rerun()
+            else:
+                if st.button("☆ 设为作战", key=f"focus_off_{cid}", use_container_width=True):
+                    db.update_customer(cid, {'focused': 1})
+                    if current_archived:
+                        db.update_customer(cid, {'archived': 0})
+                    st.rerun()
+        with fc3:
+            if current_archived:
+                if st.button("📦 已归档", key=f"arch_on_{cid}", use_container_width=True):
+                    db.update_customer(cid, {'archived': 0})
+                    st.rerun()
+            else:
+                if st.button("🗄 归档", key=f"arch_off_{cid}", use_container_width=True):
+                    db.update_customer(cid, {'archived': 1, 'focused': 0})
+                    st.rerun()
+        with fc4:
+            collision_opts = ['无', '撞单', '已开发']
+            new_collision = st.selectbox(
+                "撞单状态", collision_opts,
+                index=collision_opts.index(current_collision) if current_collision in collision_opts else 0,
+                key=f"cs_{cid}", label_visibility="collapsed")
+            if new_collision != current_collision:
+                data = {'collision_status': new_collision}
+                if new_collision != '无':
+                    data['focused'] = 0
+                db.update_customer(cid, data)
+                st.rerun()
+    st.markdown('</div>', unsafe_allow_html=True)
+
+
+def _render_insight_bar(customer):
+    """V5.5: 前置洞察 — 时区 + 文化提示 + 产品匹配"""
+    cid = customer['id']
+    country = str(customer.get('country', '') or '')
+    if not country:
+        return
+
+    tz = db.get_timezone_advice(country)
+    culture = db.get_cultural_advice(country)
+    matches = db.get_product_match(
+        customer.get('industry', ''),
+        customer.get('products', ''),
+        customer.get('notes', '')
+    )
+
+    parts = []
+
+    # 时区：紧凑一行
+    if tz:
+        parts.append(f"🕐 {tz['label']} {tz['local_now']}")
+
+    # 文化：最佳发送日
+    if culture:
+        parts.append(f"📮 最佳 {culture['best_days']}")
+
+    if parts:
+        st.markdown(
+            '<div style="display:flex;gap:12px;align-items:center;'
+            'background:#f8fafc;padding:0.4rem 0.8rem;border-radius:6px;'
+            'border:1px solid #eef1f5;margin-top:6px;font-size:0.82rem;color:#475569;">'
+            + "".join(f'<span>{p}</span>' for p in parts) +
+            '</div>',
+            unsafe_allow_html=True,
+        )
+
+    # 文化详情展开
+    if culture:
+        with st.expander(f"🌍 {country} 商务指南", expanded=False):
+            ca, cb = st.columns(2)
+            with ca:
+                st.markdown(f"**工作日**：{culture['weekend']}")
+                st.markdown(f"**最佳发送日**：{culture['best_days']}")
+                st.markdown(f"**语言**：{culture['language']}")
+            with cb:
+                st.markdown(f"**避开**：{culture['avoid_days']}")
+                if culture.get('holidays'):
+                    st.markdown(f"**近期节日**：{culture['holidays']}")
+            for tip in culture.get('etiquette', []):
+                st.markdown(f"- 📌 {tip}")
+            if culture.get('taboos'):
+                st.markdown("⚠️ **禁忌**")
+                for taboo in culture['taboos']:
+                    st.markdown(f"- {taboo}")
+
+    # 产品匹配徽章
+    if matches:
+        badge_html = '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">'
+        for m in matches:
+            icon = "⭐" if m['priority'] == '⭐ 优先' else "📌"
+            badge_html += (
+                f'<span style="background:#eef2ff;color:#3b5fd9;padding:2px 10px;'
+                f'border-radius:12px;font-size:0.75rem;border:1px solid #c7d2fe;">'
+                f'{icon} {m["product"]}</span>'
+            )
+        badge_html += '</div>'
+        st.markdown(badge_html, unsafe_allow_html=True)
 
 
 def render_customer_detail(customer):
@@ -34,6 +158,12 @@ def render_customer_detail(customer):
     status_str = str(customer.get('status', ''))
     dev_str = str(customer.get('development_status', ''))
     st.markdown(f"""<span class="grade-{grade.lower()}">{grade_tag}</span><span class="status-active">{html.escape(status_str)}</span><span style="background:#f8fafc;color:#64748b;padding:2px 10px;border-radius:12px;font-size:0.75rem;margin-left:6px;">{html.escape(dev_str)}</span>""", unsafe_allow_html=True)
+
+    # ── V5.1 聚焦操作区 ──
+    _render_focus_area(customer)
+
+    # ── V5.5 前置洞察卡 ──
+    _render_insight_bar(customer)
 
     st.markdown("---")
 
@@ -117,8 +247,61 @@ def render_info_tab(customer):
         unsafe_allow_html=True
     )
 
+    # ── V5.5: 产品匹配植入资料页 ──
+    matches = db.get_product_match(
+        customer.get('industry', ''),
+        customer.get('products', ''),
+        customer.get('notes', '')
+    )
+    if matches:
+        match_html = ''
+        for m in matches:
+            icon = "⭐" if m['priority'] == '⭐ 优先' else "📌"
+            match_html += (
+                f'<span style="display:inline-block;background:#eef2ff;color:#3b5fd9;'
+                f'padding:2px 10px;border-radius:12px;font-size:0.78rem;'
+                f'border:1px solid #c7d2fe;margin:2px 4px 2px 0;">'
+                f'{icon} {html.escape(m["product"])} <span style="color:#64748b;">{m["priority"]}</span></span>'
+            )
+        st.markdown(
+            f'<div class="detail-section">'
+            f'<div class="hs-section-title">🔗 产品匹配</div>'
+            f'<div>{match_html}</div></div>',
+            unsafe_allow_html=True
+        )
+
 
 def render_followup_tab(cid, customer=None):
+    # ── V5.5: SOP 跟进策略卡 ──
+    grade = customer.get('customer_grade', 'B') if customer else 'B'
+    dev_status = str(customer.get('development_status', '') or '')
+    reply_status = str(customer.get('reply_status', '') or '')
+
+    sop_deltas = {'A': 14, 'B': 21, 'C': 30}
+    delta = sop_deltas.get(grade, 21)
+
+    if reply_status in ('已回复', '已报价'):
+        stage_advice = "客户已有回应，保持节奏推进，每次跟进间隔不宜过长"
+    elif reply_status == '已寄样':
+        stage_advice = "样品已寄出，3-5天后主动询问反馈，准备技术解答"
+    elif reply_status == '已成交':
+        stage_advice = "已成交客户，定期维护关系，挖掘二次需求"
+    elif dev_status == '初次开发':
+        stage_advice = "首轮开发阶段，建议多渠道（邮件+WhatsApp+电话）组合触达"
+    elif '已发' in dev_status:
+        stage_advice = "已发开发信，等待3-5天后跟进提醒"
+    else:
+        stage_advice = f"保持跟进节奏，{grade}级客户建议每 {delta} 天联系一次"
+
+    st.markdown(
+        f'<div style="background:#f0f9ff;padding:0.6rem 0.8rem;border-radius:8px;'
+        f'border:1px solid #bae6fd;font-size:0.82rem;margin-bottom:0.8rem;">'
+        f'<strong>📋 SOP 跟进策略</strong> | {grade}级 · 建议周期 {delta} 天<br>'
+        f'<span style="color:#475569;">{stage_advice}</span>'
+        f'</div>',
+        unsafe_allow_html=True
+    )
+
     st.markdown("##### 跟进时间轴")
 
     # ── 写跟进（常驻顶部） ──
@@ -239,21 +422,6 @@ def render_research_tab(customer):
             st.markdown(f"**近期节日**：{culture['holidays']}")
     else:
         st.caption("（未收录该国家的商务礼仪，后续可补充）")
-
-    # 产品匹配
-    matches = db.get_product_match(
-        customer.get('industry', ''),
-        customer.get('products', ''),
-        customer.get('notes', '')
-    )
-    if matches:
-        match_html = ''
-        for m in matches:
-            icon = "⭐" if m['priority'] == '⭐ 优先' else "📌"
-            match_html += f'<div style="padding:4px 0;"><span style="font-size:1rem;">{icon}</span> <strong>{html.escape(m["product"])}</strong> <span style="color:#64748b;font-size:0.85rem;">— {m["priority"]}</span></div>'
-        st.markdown(f'<div class="detail-section"><h5>🔗 产品匹配</h5>{match_html}</div>', unsafe_allow_html=True)
-    else:
-        st.markdown(f'<div class="detail-section"><h5>🔗 产品匹配</h5><span style="color:#94a3b8;font-size:0.85rem;">暂未匹配到产品线，完善客户信息后自动匹配</span></div>', unsafe_allow_html=True)
 
     # 调研笔记
     st.markdown(f'<div class="detail-section"><h5>📝 调研笔记</h5></div>', unsafe_allow_html=True)

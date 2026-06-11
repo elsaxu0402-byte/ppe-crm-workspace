@@ -105,16 +105,16 @@ h3 { color: #1e293b !important; font-weight: 600 !important; font-size: 1.1rem !
 .metric-card {
     flex: 1;
     background: white;
-    padding: 1.2rem 1.5rem;
+    padding: 1rem 1.25rem;
     border-radius: 12px;
     border: 1px solid #dbeafe;
     box-shadow: 0 1px 3px rgba(0,0,0,0.03);
 }
 .metric-card .label {
-    font-size: 0.78rem;
+    font-size: 0.75rem;
     color: #64748b;
     font-weight: 500;
-    margin-bottom: 4px;
+    margin-bottom: 2px;
 }
 .metric-card .value {
     font-size: 1.8rem;
@@ -123,9 +123,19 @@ h3 { color: #1e293b !important; font-weight: 600 !important; font-size: 1.1rem !
     line-height: 1.2;
 }
 .metric-card .sub {
-    font-size: 0.72rem;
+    font-size: 0.7rem;
     color: #94a3b8;
-    margin-top: 4px;
+    margin-top: 2px;
+}
+
+/* 首页指标下方的快捷按钮行 */
+.home-metric-buttons .stButton > button {
+    font-size: 0.72rem !important;
+    padding: 2px 8px;
+    background: #f8fafc;
+    color: #475569;
+    border: 1px solid #e2e8f0;
+    min-height: 28px;
 }
 
 /* ========== 首页 - 阶段卡片 ========== */

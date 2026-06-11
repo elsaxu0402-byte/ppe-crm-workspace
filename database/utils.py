@@ -149,3 +149,75 @@ def parse_contacts(raw_text):
         return re.sub(r'\s+', ' ', s).strip()
 
     return clean(email), clean(phone), clean(person)
+
+
+# ═══════════════════════════════════════════
+# V5.1: 公司名规范化 + 模糊匹配
+# ═══════════════════════════════════════════
+
+def normalize_company_name(name: str) -> list[str]:
+    """去掉 Stop Words 和标点，返回核心词列表"""
+    if not name:
+        return []
+    from database.data import COMPANY_STOP_WORDS
+    s = str(name).strip().lower()
+    # 去标点
+    s = re.sub(r'[^\w\s]', ' ', s)
+    words = s.split()
+    return [w for w in words if w not in COMPANY_STOP_WORDS and len(w) > 1]
+
+
+def company_similarity(name_a: str, name_b: str) -> float:
+    """基于核心词的 Jaccard 相似度，返回 0.0 ~ 1.0"""
+    wa = set(normalize_company_name(name_a))
+    wb = set(normalize_company_name(name_b))
+    if not wa or not wb:
+        return 0.0
+    intersection = wa & wb
+    union = wa | wb
+    return len(intersection) / len(union)
+
+
+def match_priority(
+    domain_a, domain_b,
+    phone_a, phone_b,
+    whatsapp_a, whatsapp_b,
+    email_a, email_b,
+    country_a, country_b,
+    name_a, name_b
+) -> tuple:
+    """返回 (level, score, reason)
+    level: 'hard' | 'red' | 'yellow' | 'blue' | None
+    """
+    from database.data import SIMILARITY_RED, SIMILARITY_YELLOW, SIMILARITY_BLUE
+
+    # 1. 硬重复：域名/电话
+    if domain_a and domain_b and domain_a == domain_b:
+        return ('hard', 1.0, f'域名相同：{domain_a}')
+    if phone_a and phone_b and phone_a == phone_b:
+        return ('hard', 1.0, f'电话相同：{phone_a}')
+    if whatsapp_a and whatsapp_b and whatsapp_a == whatsapp_b:
+        return ('hard', 1.0, f'WhatsApp相同')
+
+    # 2. 邮箱域名相同
+    if email_a and email_b:
+        ed_a = extract_domain(email_a)
+        ed_b = extract_domain(email_b)
+        if ed_a and ed_b and ed_a == ed_b:
+            return ('hard', 1.0, f'邮箱域名相同：{ed_a}')
+
+    # 3. 公司名模糊匹配
+    if name_a and name_b:
+        sim = company_similarity(name_a, name_b)
+        same_country = (
+            country_a and country_b
+            and str(country_a).strip().lower() == str(country_b).strip().lower()
+        )
+        if sim >= SIMILARITY_RED:
+            return ('red', sim, f'公司名高度相似（{sim:.0%}）')
+        if sim >= SIMILARITY_YELLOW and same_country:
+            return ('yellow', sim, f'公司名疑似（{sim:.0%}，同国家）')
+        if sim >= SIMILARITY_BLUE and same_country:
+            return ('blue', sim, f'公司名可能关联（{sim:.0%}，同国家）')
+
+    return (None, 0.0, '')

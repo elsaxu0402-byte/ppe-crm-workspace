@@ -10,7 +10,7 @@ st.set_page_config(
     menu_items={
         'Get Help': None,
         'Report a bug': None,
-        'About': "PPE客户开发管理系统 v4.0"
+        'About': "PPE SDR Assistant v5.1"
     }
 )
 
@@ -39,36 +39,59 @@ with st.sidebar:
     st.markdown("""
     <div style="display:flex;align-items:center;gap:10px;padding:8px 0 16px 0;">
         <span style="font-size:28px;">📊</span>
-        <span style="font-size:18px;font-weight:700;color:#0f172a;">PPE客户开发</span>
+        <span style="font-size:18px;font-weight:700;color:#0f172a;">PPE SDR</span>
     </div>
     """, unsafe_allow_html=True)
     st.markdown("---")
 
-    nav_items = [
-        ("🏠", "首页"),
-        ("👥", "客户工作台"),
-        ("⚙️", "设置"),
-    ]
+    current_page = st.session_state.get('current_page', '首页')
+    current_view = st.session_state.get('ws_view', 'focused')
 
-    for icon, label in nav_items:
-        is_active = st.session_state['current_page'] == label
-        btn_style = (
-            "width:100%;text-align:left;padding:10px 16px;border:none;border-radius:8px;"
-            "font-size:15px;cursor:pointer;transition:all 0.2s;margin-bottom:4px;"
-        )
-        if is_active:
-            btn_style += "background:#3b82f6;color:white;font-weight:600;"
-        else:
-            btn_style += "background:transparent;color:#475569;"
-
-        if st.button(f"{icon}  {label}", key=f"nav_{label}", use_container_width=True):
-            st.session_state['current_page'] = label
+    def nav_btn(label, page, view=None, key=None):
+        is_active = (page == current_page) and (view is None or view == current_view)
+        bg = "#3b82f6;color:white;font-weight:600" if is_active else "transparent;color:#475569"
+        if st.button(label, key=key or f"nav_{view or page}", use_container_width=True):
+            st.session_state['current_page'] = page
+            if view:
+                st.session_state['ws_view'] = view
             for k in ['ws_selected_id', 'ws_show_import', 'ws_new_customer', 'ws_edit_id']:
                 st.session_state.pop(k, None)
+            st.session_state['ws_page'] = 0
             st.rerun()
 
+    # ── 首页 ──
+    nav_btn("🏠  首页", "首页")
+
+    st.markdown('<div style="font-size:0.72rem;color:#94a3b8;padding:6px 4px 2px 4px;letter-spacing:1px;">客户池</div>', unsafe_allow_html=True)
+    nav_btn("   🟢 作战名单", "客户工作台", "focused", "nav_focused")
+    nav_btn("   📋 全部客户", "客户工作台", "all", "nav_all")
+
+    st.markdown('<div style="font-size:0.72rem;color:#94a3b8;padding:6px 4px 2px 4px;letter-spacing:1px;">销售推进</div>', unsafe_allow_html=True)
+    nav_btn("   💬 已回复", "客户工作台", "replied", "nav_replied")
+    nav_btn("   💰 已报价", "客户工作台", "quoted", "nav_quoted")
+    nav_btn("   📦 已寄样", "客户工作台", "sampled", "nav_sampled")
+    nav_btn("   ✅ 已成交", "客户工作台", "closed", "nav_closed")
+
+    st.markdown('<div style="font-size:0.72rem;color:#94a3b8;padding:6px 4px 2px 4px;letter-spacing:1px;">开发记录</div>', unsafe_allow_html=True)
+    nav_btn("   🔒 撞单记录", "客户工作台", "collision", "nav_collision")
+
     st.markdown("---")
-    st.caption("PPE客户开发管理系统 v4.0")
+
+    # 已归档入口（低调）
+    st.markdown(
+        f'<div style="text-align:right;font-size:0.78rem;margin-bottom:6px;">'
+        f'<a href="#" onclick="return false;" style="color:#94a3b8;text-decoration:none;">📦 已归档</a></div>',
+        unsafe_allow_html=True)
+    if st.button("📦 已归档", key="nav_archived", use_container_width=True,
+                  help="查看已归档客户"):
+        st.session_state['current_page'] = "客户工作台"
+        st.session_state['ws_view'] = 'archived'
+        st.rerun()
+
+    nav_btn("⚙️  设置", "设置")
+
+    st.markdown("---")
+    st.caption("PPE SDR Assistant v5.2")
 
 page = st.session_state['current_page']
 

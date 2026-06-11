@@ -4,6 +4,7 @@ import os
 import glob
 from datetime import datetime
 from database.db import Database
+from database.data import LAST_RESULT_OPTIONS
 
 db = Database()
 
@@ -12,7 +13,7 @@ def render_settings():
     st.title("⚙️ 设置")
     st.markdown("---")
 
-    tab1, tab2, tab3 = st.tabs(["👥 团队成员", "🛡 撞客户保护名单", "💾 数据备份"])
+    tab1, tab2, tab3 = st.tabs(["👥 团队成员", "📋 已开发记录（私海）", "💾 数据备份"])
 
     with tab1:
         render_team_tab()
@@ -60,49 +61,51 @@ def render_team_tab():
 
 def render_protection_tab():
     st.markdown(
-        "在这里录入**同事已开发的客户信息**。导入/新建客户时如果撞公司名、联系人、邮箱，系统会自动红色警告。"
+        "记录你或同事**已经开发过的客户线索**，避免重复开发同一家公司。"
+        "导入客户时如有匹配，系统会给出温和提醒（不会拦截导入）。"
     )
     st.markdown("**至少填一个字段即可**，不用全填。")
 
     # 添加新条目
-    with st.expander("➕ 新增保护条目", expanded=False):
+    with st.expander("➕ 新增开发记录", expanded=False):
         with st.form("add_protection_form", clear_on_submit=True):
             col1, col2 = st.columns(2)
             with col1:
                 coworker = st.selectbox(
-                    "同事姓名 *",
+                    "开发人 *",
                     options=db.get_team_members()[0] or ["请先在团队成员中添加"],
                 )
                 company = st.text_input("公司名", placeholder="选填")
                 person = st.text_input("联系人", placeholder="选填")
             with col2:
                 email = st.text_input("邮箱", placeholder="选填")
-                notes = st.text_area("备注", placeholder="选填")
+                last_result = st.selectbox("开发结果", LAST_RESULT_OPTIONS, index=0)
+                notes = st.text_area("备注", placeholder="记录开发情况、价格反馈、联系人信息…")
 
             submitted = st.form_submit_button("💾 保存", type="primary")
             if submitted:
                 if not coworker:
-                    st.error("请选择同事姓名")
+                    st.error("请选择开发人")
                 elif not company and not person and not email:
                     st.error("公司名、联系人、邮箱至少填一个")
                 else:
-                    ok, err = db.add_co_worker_customer(coworker, company, person, email, notes)
+                    ok, err = db.add_co_worker_customer(coworker, company, person, email, notes, last_result=last_result)
                     if ok:
                         st.success("已添加")
                         st.rerun()
                     else:
                         st.error(f"失败：{err}")
 
-    # 现有保护名单
+    # 现有记录
     st.markdown("---")
-    st.markdown("**现有保护条目**")
+    st.markdown("**已开发记录**")
     df, err = db.get_co_worker_customers()
     if err:
         st.error(err)
         return
 
     if df.empty:
-        st.info("暂无保护条目")
+        st.info("暂无记录")
         return
 
     for _, row in df.iterrows():
@@ -114,12 +117,20 @@ def render_protection_tab():
         if row.get('email'):
             parts.append(f"📧 {row['email']}")
 
+        result_label = str(row.get('last_result', '无回复') or '无回复')
+        result_colors = {'无回复': '#94a3b8', '已回复': '#22c55e', '已拒绝': '#ef4444', '样品阶段': '#8b5cf6', '成交': '#16a34a'}
+
         c1, c2 = st.columns([5, 1])
         with c1:
             st.markdown(" ｜ ".join(parts))
-            if row.get('notes'):
-                st.markdown(f"<small style='color:#94a3b8;'>{row['notes']}</small>",
-                            unsafe_allow_html=True)
+            st.markdown(
+                f'<span style="background:{result_colors.get(result_label, "#94a3b8")}22;'
+                f'color:{result_colors.get(result_label, "#94a3b8")};'
+                f'padding:2px 10px;border-radius:12px;font-size:0.75rem;font-weight:500;'
+                f'margin-right:8px;">{result_label}</span>'
+                f'<small style="color:#94a3b8;">{row.get("notes", "")}</small>',
+                unsafe_allow_html=True,
+            )
         with c2:
             if st.button("删除", key=f"del_prot_{row['id']}", use_container_width=True):
                 db.delete_co_worker_customer(row['id'])

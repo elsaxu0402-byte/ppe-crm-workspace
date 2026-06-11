@@ -53,7 +53,7 @@ def render_import_dialog():
                                help="勾选后，系统中同月客户但未出现在本次表格中的，会自动标记为不合适")
 
     if st.button("✅ 开始导入", type="primary"):
-        total_s, total_d, total_u, total_e = 0, 0, 0, 0
+        total_s, total_hd, total_ph, total_e = 0, 0, 0, 0
         all_warnings = []
 
         # 如果启用了同步删除，先收集所有表格里的公司名
@@ -75,20 +75,19 @@ def render_import_dialog():
         progress = st.progress(0)
         status_text = st.empty()
 
+        all_imported_ids = []
         for i, sheet in enumerate(selected):
             status_text.info(f"正在导入：{sheet}...")
-            s, d, u, e, warns, err_msg = db.batch_import_sheet(xls, sheet, batch_month=batch_month)
+            s, hd, ph, e, warns, err_msg, ids = db.batch_import_sheet(xls, sheet, batch_month=batch_month)
             total_s += s
-            total_d += d
-            total_u += u
+            total_hd += hd
+            total_ph += ph
             total_e += e
             all_warnings.extend(warns)
+            all_imported_ids.extend(ids)
             progress.progress((i + 1) / len(selected))
 
-        if all_warnings:
-            for w in all_warnings:
-                st.warning(w['message'])
-
+        # 清除进度
         progress.empty()
         status_text.empty()
 
@@ -96,16 +95,74 @@ def render_import_dialog():
         if sync_remove and imported_names:
             removed = db.sync_batch_removals(batch_month, imported_names)
 
-        parts = [f"新增：{total_s}"]
-        if total_u:
-            parts.append(f"更新：{total_u}")
-        parts.append(f"重复跳过：{total_d}")
-        parts.append(f"失败：{total_e}")
+        # 三段式报告
+        st.markdown("---")
+        st.markdown("### ✅ 导入完成")
+
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            st.metric("成功导入", total_s)
+        with c2:
+            st.metric("⛔ 硬重复跳过", total_hd)
+        with c3:
+            st.metric("📌 私海记录提醒", total_ph)
+
+        if total_e:
+            st.error(f"失败：{total_e} 条")
         if err_msg:
-            st.error(f"导入错误：{err_msg}")
+            st.error(f"错误信息：{err_msg}")
         if removed:
-            parts.append(f"标记移除：{removed}")
-        st.success(f"✅ 导入完成｜{' ｜'.join(parts)}")
+            st.info(f"同步删除：{removed} 条客户标记为不合适")
+
+        # 详细报告：分类展示
+        if all_warnings:
+            with st.expander("📋 导入明细", expanded=True):
+                hard_dup_msgs = [w for w in all_warnings if w.get('level') == 'danger' and 'customer_id' in w]
+                protect_msgs = [w for w in all_warnings if w.get('level') == 'danger' and 'co_worker' in w]
+                warn_msgs = [w for w in all_warnings if w.get('level') == 'warning']
+                info_msgs = [w for w in all_warnings if w.get('level') == 'info']
+
+                if hard_dup_msgs:
+                    st.markdown("**⛔ 硬重复跳过（未导入）**")
+                    for w in hard_dup_msgs:
+                        st.markdown(f"- 🔴 {w['message']}")
+                        if w.get('details'):
+                            st.caption(w['details'])
+
+                if protect_msgs:
+                    st.markdown("**🔒 私海保护提醒（已标记，未跳过）**")
+                    for w in protect_msgs:
+                        st.markdown(f"- 🔴 {w['message']}")
+
+                if warn_msgs:
+                    st.markdown("**⚠️ 高度疑似（需确认）**")
+                    for w in warn_msgs:
+                        st.markdown(f"- 🟠 {w['message']}")
+                        if w.get('details'):
+                            st.caption(w['details'])
+
+                if info_msgs:
+                    st.markdown("**📌 私海记录提醒**")
+                    for w in info_msgs:
+                        st.markdown(f"- 🔵 {w['message']}")
+
+        if all_imported_ids and st.button("↩ 撤销本次导入", type="secondary",
+                                           help="删除本次导入的所有客户及关联记录"):
+            try:
+                conn = db.get_connection()
+                cursor = conn.cursor()
+                placeholders = ','.join('?' for _ in all_imported_ids)
+                cursor.execute(f"DELETE FROM follow_up_timeline WHERE customer_id IN ({placeholders})", all_imported_ids)
+                cursor.execute(f"DELETE FROM email_history WHERE customer_id IN ({placeholders})", all_imported_ids)
+                cursor.execute(f"DELETE FROM customers WHERE id IN ({placeholders})", all_imported_ids)
+                conn.commit()
+                conn.close()
+                total_s = 0
+                st.success(f"已撤销导入，删除 {len(all_imported_ids)} 条客户记录")
+                st.session_state['ws_show_import'] = False
+                st.rerun()
+            except Exception as undo_err:
+                st.error(f"撤销失败：{undo_err}")
 
         if st.button("✕ 关闭"):
             st.session_state['ws_show_import'] = False

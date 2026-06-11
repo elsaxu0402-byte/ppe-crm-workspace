@@ -24,95 +24,263 @@ def render_home_page():
     today = date.today()
 
     # =========================================================
-    # 1. 指标卡片 (4 个)
+    # V5.2: 开发漏斗指标
     # =========================================================
-    total = len(df)
-    a_count = len(df[df['customer_grade'] == 'A']) if not df.empty else 0
-    b_count = len(df[df['customer_grade'] == 'B']) if not df.empty else 0
-    c_count = len(df[df['customer_grade'] == 'C']) if not df.empty else 0
-    active = len(df[df['development_status'].isin(['已报价', '样品阶段'])]) if not df.empty else 0
-
-    overdue_count = 0
-    if not df.empty:
-        def _is_overdue(d):
-            if pd.isna(d):
-                return False
-            try:
-                return (today - pd.to_datetime(d).date()).days > 0
-            except Exception:
-                return False
-        overdue_count = df[df['follow_up_date'].apply(_is_overdue)].shape[0]
+    funnel = db.get_monthly_funnel_stats()
 
     mc1, mc2, mc3, mc4 = st.columns(4)
     with mc1:
         st.markdown(
-            '<div class="metric-card"><div class="label">总客户数</div>'
-            f'<div class="value">{total}</div>'
-            f'<div class="sub">A {a_count} · B {b_count} · C {c_count}</div>'
+            '<div class="metric-card"><div class="label">📊 本月开发</div>'
+            f'<div class="value">{funnel["monthly_new"]}</div>'
+            f'<div class="sub">作战名单 {funnel["focused_count"]} · 总客户 {funnel["total_all"]}</div>'
             '</div>',
             unsafe_allow_html=True,
         )
     with mc2:
         st.markdown(
-            '<div class="metric-card"><div class="label">A 级 / B 级 / C 级</div>'
-            f'<div class="value" style="font-size:1.1rem;">{a_count} / {b_count} / {c_count}</div>'
-            f'<div class="sub">B 级占比最高</div>'
+            '<div class="metric-card"><div class="label">💬 已回复</div>'
+            f'<div class="value">{funnel["replied"]}</div>'
+            f'<div class="sub">回复率 {funnel["reply_rate"]}%</div>'
             '</div>',
             unsafe_allow_html=True,
         )
     with mc3:
         st.markdown(
-            '<div class="metric-card"><div class="label">推进中客户</div>'
-            f'<div class="value">{active}</div>'
-            '<div class="sub">已报价 + 样品阶段</div>'
+            '<div class="metric-card"><div class="label">💰 报价 / 📦 样品</div>'
+            f'<div class="value" style="font-size:1.3rem;">{funnel["quoted"]} / {funnel["sampled"]}</div>'
+            f'<div class="sub">报价率 {funnel["quote_rate"]}% · 样品率 {funnel["sample_rate"]}%</div>'
             '</div>',
             unsafe_allow_html=True,
         )
     with mc4:
+        closed_color = "#16a34a" if funnel["closed"] > 0 else "#1e293b"
         st.markdown(
-            '<div class="metric-card"><div class="label">逾期跟进</div>'
-            f'<div class="value" style="color:{("#ef4444" if overdue_count > 0 else "#1e293b")};">{overdue_count}</div>'
-            f'<div class="sub" style="color:{("#ef4444" if overdue_count > 0 else "#94a3b8")};">'
-            f'{"需尽快处理" if overdue_count > 0 else "全部按时"}</div>'
+            '<div class="metric-card"><div class="label">✅ 已成交</div>'
+            f'<div class="value" style="color:{closed_color};">{funnel["closed"]}</div>'
+            '<div class="sub">成交客户</div>'
             '</div>',
             unsafe_allow_html=True,
         )
 
+    # 指标下方的快捷跳转行
+    btn1, btn2, btn3, btn4, btn5, btn6 = st.columns(6)
+    with btn1:
+        if st.button("🎯 作战名单", key="nav_funnel_focused", use_container_width=True):
+            st.session_state['current_page'] = "客户工作台"
+            st.session_state['ws_view'] = 'focused'
+            st.rerun()
+    with btn2:
+        if st.button("💬 已回复", key="nav_funnel_replied", use_container_width=True):
+            st.session_state['current_page'] = "客户工作台"
+            st.session_state['ws_view'] = 'replied'
+            st.rerun()
+    with btn3:
+        if st.button("💰 报价", key="nav_funnel_quoted", use_container_width=True):
+            st.session_state['current_page'] = "客户工作台"
+            st.session_state['ws_view'] = 'quoted'
+            st.rerun()
+    with btn4:
+        if st.button("📦 样品", key="nav_funnel_sampled", use_container_width=True):
+            st.session_state['current_page'] = "客户工作台"
+            st.session_state['ws_view'] = 'sampled'
+            st.rerun()
+    with btn5:
+        if st.button("✅ 成交", key="nav_funnel_closed", use_container_width=True):
+            st.session_state['current_page'] = "客户工作台"
+            st.session_state['ws_view'] = 'closed'
+            st.rerun()
+    with btn6:
+        if st.button("📋 全部", key="nav_funnel_all", use_container_width=True):
+            st.session_state['current_page'] = "客户工作台"
+            st.session_state['ws_view'] = 'all'
+            st.rerun()
+
+    st.markdown('<div style="height:0.4rem;"></div>', unsafe_allow_html=True)
+
+    # ── 漏斗进度条（等宽）──
+    if funnel["focused_count"] > 0:
+        stages_funnel = [
+            ("📊 开发", funnel["focused_count"], "#3b82f6"),
+            ("💬 回复", funnel["replied"], "#22c55e"),
+            ("💰 报价", funnel["quoted"], "#f59e0b"),
+            ("📦 样品", funnel["sampled"], "#8b5cf6"),
+            ("✅ 成交", funnel["closed"], "#16a34a"),
+        ]
+        funnel_html = '<div style="display:flex;gap:4px;margin:6px 0 10px 0;">'
+        for label, val, color in stages_funnel:
+            funnel_html += (
+                f'<div style="flex:1;text-align:center;'
+                f'background:{color}22;border-radius:6px;padding:8px 2px;'
+                f'border:1px solid {color}44;min-width:0;">'
+                f'<div style="font-size:0.82rem;color:{color};font-weight:700;">{val}</div>'
+                f'<div style="font-size:0.65rem;color:#475569;font-weight:500;">{label}</div>'
+                f'</div>'
+            )
+        funnel_html += '</div>'
+        st.markdown(funnel_html, unsafe_allow_html=True)
+
     st.markdown('<div style="height:0.6rem;"></div>', unsafe_allow_html=True)
 
     # =========================================================
-    # 2. 开发阶段分布 (5 个彩色卡片)
+    # 🌍 Global Sales Timing Engine
     # =========================================================
-    if not df.empty:
-        stage_keys = ["初次开发", "已发开发信", "已报价", "样品阶段", "已成交"]
-        stage_labels = ["🆕 初次开发", "📧 已发开发信", "💬 已报价", "📦 样品阶段", "✅ 已成交"]
-        stage_colors = ["#3b5fd9", "#b45309", "#15803d", "#7c3aed", "#be185d"]
-        stage_bgs = ["#eef2ff", "#fef9e7", "#e6f7ec", "#ede9fe", "#fce7f3"]
+    holidays = db.get_upcoming_holidays(days=14)
+    if holidays:
+        st.markdown(
+            '<div class="section-header">'
+            '<span style="font-size:1.1rem;">🌍</span>'
+            '<span class="title">Global Sales Timing Engine</span>'
+            f'<span class="badge" style="background:#f0f9ff;color:#0369a1;">{len(holidays)}</span>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
 
-        cols = st.columns(5)
-        for i in range(5):
-            with cols[i]:
-                sk = stage_keys[i]
-                if sk == "已发开发信":
-                    cnt = df[df['development_status'].str.contains('已发', na=False) &
-                              df['development_status'].str.contains('开发信', na=False)].shape[0]
-                else:
-                    cnt = df[df['development_status'] == sk].shape[0]
+        # 影响等级图标
+        impact_badge = {
+            "high": '<span style="background:#fef2f2;color:#dc2626;font-size:0.65rem;padding:1px 6px;border-radius:4px;margin-left:6px;">一级</span>',
+            "medium": '<span style="background:#fffbeb;color:#d97706;font-size:0.65rem;padding:1px 6px;border-radius:4px;margin-left:6px;">二级</span>',
+            "low": '<span style="background:#f0fdf4;color:#16a34a;font-size:0.65rem;padding:1px 6px;border-radius:4px;margin-left:6px;">三级</span>',
+        }
 
+        fixed_holidays = [h for h in holidays if h['date'] is not None]
+        variable_holidays = [h for h in holidays if h['date'] is None]
+
+        # ── 固定日期节日 ──
+        for h in fixed_holidays:
+            date_str = h['date'].strftime('%m/%d %a')
+            border_color = "#ef4444" if h['type'] == "avoid" else "#22c55e" if h['type'] == "greeting" else "#f59e0b"
+            badge = impact_badge.get(h['impact_level'], "")
+            if h['affected_customers'] > 0:
                 st.markdown(
-                    f'<div class="stage-card" style="background:{stage_bgs[i]};border-color:{stage_colors[i]}33;">'
-                    f'<div class="count" style="color:{stage_colors[i]};">{cnt}</div>'
-                    f'<div class="name" style="color:{stage_colors[i]};">{stage_labels[i]}</div>'
+                    f'<div style="background:#f8fafc;padding:0.6rem 0.8rem;border-radius:8px;'
+                    f'border-left:4px solid {border_color};'
+                    f'margin-bottom:6px;font-size:0.85rem;">'
+                    f'<div style="display:flex;justify-content:space-between;align-items:center;">'
+                    f'<strong>{date_str}</strong> <strong>{h["name"]}{badge}</strong>'
+                    f'<span style="color:{border_color};font-weight:600;">'
+                    f'影响 {h["affected_customers"]} 家 {h["affected_flags"]}</span>'
+                    f'</div>'
+                    f'<div style="margin-top:4px;color:#64748b;font-size:0.8rem;">{h["impact"]}</div>'
+                    f'<div style="margin-top:4px;display:flex;gap:12px;font-size:0.8rem;">'
+                    f'<span style="color:#dc2626;">❌ {h["avoid_actions"] or "无特殊"}</span>'
+                    f'<span style="color:#16a34a;">✔ {h["ok_actions"] or "无特殊"}</span>'
+                    f'</div>'
                     f'</div>',
                     unsafe_allow_html=True,
                 )
-                if st.button("查看 →", key=f"gostage_{i}", use_container_width=True,
-                             help=f"去客户工作台查看{sk}客户"):
-                    st.session_state['current_page'] = "客户工作台"
-                    st.session_state['ws_filter_tag'] = sk
-                    for k in ['ws_selected_id', 'ws_show_import', 'ws_new_customer', 'ws_edit_id']:
-                        st.session_state.pop(k, None)
-                    st.rerun()
+            else:
+                st.markdown(
+                    f'<div style="background:#f8fafc;padding:0.4rem 0.8rem;border-radius:6px;'
+                    f'border-left:4px solid #e2e8f0;'
+                    f'margin-bottom:2px;font-size:0.82rem;color:#94a3b8;">'
+                    f'<strong>{date_str}</strong> {h["name"]}{badge}'
+                    f'<span style="color:#94a3b8;margin-left:8px;">（当前暂无受影响客户）</span>'
+                    f'<br><span style="font-size:0.78rem;">{h["impact"]}</span>'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
+
+        # ── 浮动日期节日（当月/次月提醒）──
+        if variable_holidays:
+            st.markdown(
+                '<div style="margin:10px 0 4px 0;font-size:0.78rem;color:#64748b;'
+                'font-weight:600;">📌 近期浮动节日提醒</div>',
+                unsafe_allow_html=True,
+            )
+            for h in variable_holidays:
+                badge = impact_badge.get(h['impact_level'], "")
+                st.markdown(
+                    f'<div style="background:#fefce8;padding:0.5rem 0.8rem;border-radius:8px;'
+                    f'border-left:4px solid #eab308;margin-bottom:4px;font-size:0.82rem;">'
+                    f'<strong>{h["name"]}{badge}</strong>'
+                    f'<span style="color:#64748b;margin-left:8px;">{h["affected_flags"]}</span>'
+                    f'<br><span style="color:#854d0e;font-size:0.78rem;">{h["impact"]}</span>'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
+
+    st.markdown('<div style="height:0.6rem;"></div>', unsafe_allow_html=True)
+
+    # =========================================================
+    # 🔥 今日优先客户（Top 10）
+    # =========================================================
+    priority = db.get_today_priority_customers(limit=10)
+    if priority:
+        st.markdown(
+            '<div class="section-header">'
+            '<span style="font-size:1.1rem;">🔥</span>'
+            '<span class="title">今日优先客户</span>'
+            f'<span class="badge" style="background:#fef2f2;color:#dc2626;">Top {len(priority)}</span>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+        for i, p in enumerate(priority, 1):
+            is_hot = "HOT" in p['state']
+            is_warm = "WARM" in p['state']
+            bg = "#fef2f2" if is_hot else "#fffbeb" if is_warm else "#f8fafc"
+            border = "#fca5a5" if is_hot else "#fde68a" if is_warm else "#eef1f5"
+            st.markdown(
+                f'<div style="display:flex;justify-content:space-between;align-items:center;'
+                f'background:{bg};padding:0.5rem 0.8rem;border-radius:8px;margin-bottom:2px;font-size:0.85rem;'
+                f'border:1px solid {border};">'
+                f'<span><strong>{p["state"]} {p["flag"]} {p["company_name"]}</strong>'
+                f'<span style="color:#64748b;margin-left:8px;">{p["reply_status"]}</span>'
+                f'<span style="color:#64748b;margin-left:6px;">{p["grade"]}级</span></span>'
+                f'<span style="color:#475569;">{p["local_time"]} {p["work_status"]}</span>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+            if p.get('reference'):
+                st.markdown(
+                    f'<div style="margin:-2px 0 6px 8px;font-size:0.78rem;color:#94a3b8;">'
+                    f'💡 {p["reference"]}</div>',
+                    unsafe_allow_html=True,
+                )
+            if st.button(f"查看 {p['company_name']} →", key=f"prio_{p['id']}", use_container_width=True):
+                st.session_state['current_page'] = "客户工作台"
+                st.session_state['ws_selected_id'] = p['id']
+                st.rerun()
+
+    st.markdown('<div style="height:0.6rem;"></div>', unsafe_allow_html=True)
+
+    # =========================================================
+    # 2. 开发阶段分布 (紧凑展示)
+    # =========================================================
+    if not df.empty and 'focused' in df.columns:
+        focused_df = df[(df['focused'] == 1) & (df['archived'] == 0)]
+    else:
+        focused_df = df
+
+    if not focused_df.empty:
+        stage_keys = ["初次开发", "已发开发信", "已报价", "样品阶段", "已成交"]
+        stage_labels = ["🆕 初次开发", "📧 已发开发信", "💬 已报价", "📦 样品", "✅ 成交"]
+        stage_colors = ["#3b5fd9", "#b45309", "#15803d", "#7c3aed", "#16a34a"]
+        counts = []
+        for sk in stage_keys:
+            if sk == "已发开发信":
+                cnt = focused_df[focused_df['development_status'].str.contains('已发', na=False) &
+                          focused_df['development_status'].str.contains('开发信', na=False)].shape[0]
+            else:
+                cnt = focused_df[focused_df['development_status'] == sk].shape[0]
+            counts.append(cnt)
+
+        parts = ''
+        for i, sk in enumerate(stage_keys):
+            color = stage_colors[i] if counts[i] > 0 else '#94a3b8'
+            bold = 'font-weight:600;' if counts[i] > 0 else ''
+            parts += f'<span style="color:{color};{bold}">{stage_labels[i]} {counts[i]}</span>'
+            if i < len(stage_keys) - 1:
+                parts += ' <span style="color:#d1d5db;">·</span> '
+        st.markdown(
+            f'<div style="font-size:0.82rem;padding:6px 0 2px 0;">{parts}</div>',
+            unsafe_allow_html=True,
+        )
+
+        # 一键跳转作战名单
+        if st.button("👥 去客户工作台查看全部 →", key="goto_workspace", use_container_width=True):
+            st.session_state['current_page'] = "客户工作台"
+            st.rerun()
 
     if df.empty:
         st.info("暂无客户数据，去「客户工作台」添加第一个客户吧！")
@@ -124,12 +292,12 @@ def render_home_page():
     st.markdown('<div style="height:0.8rem;"></div>', unsafe_allow_html=True)
 
     # =========================================================
-    # 3. 分析每个客户 → 紧急 / 次优先
+    # 3. 分析每个作战客户 → 紧急 / 次优先
     # =========================================================
     urgent_list = []
     secondary_list = []
 
-    for _, row in df.iterrows():
+    for _, row in focused_df.iterrows():
         # 已标记为不合适的客户不参与跟进提醒
         if str(row.get('development_status', '')).strip() == '不合适':
             continue

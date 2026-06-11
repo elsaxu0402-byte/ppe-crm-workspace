@@ -327,6 +327,35 @@ CULTURE_GUIDE = {
     },
 }
 
+# ===== V5.1: 公司名清洗 Stop Words =====
+COMPANY_STOP_WORDS = frozenset({
+    "ltd", "limited", "co", "company", "corp", "corporation",
+    "inc", "llc", "pvt", "private", "industries", "industry",
+    "international", "trading", "products", "solutions",
+    "group", "enterprise", "enterprises", "manufacturer",
+    "manufacturing", "export", "exports", "import", "imports",
+    "gmbh", "ag", "sas", "sarl", "bv", "nv", "spa", "srl",
+    "pte", "bhd", "sdn", "llp", "plc",
+    "services", "systems", "materials", "technology", "technologies",
+    "equipment", "supplies", "supply", "parts", "parts",
+    "factory", "plant", "works", "mill", "sales", "official",
+})
+
+# 相似度阈值
+SIMILARITY_RED = 0.80    # 高度疑似
+SIMILARITY_YELLOW = 0.60 # 疑似（同国家）
+SIMILARITY_BLUE = 0.50   # 可能关联
+
+# ===== V5.1: 回复状态选项 =====
+REPLY_STATUS_OPTIONS = [
+    "待开发", "已发信无回复", "已回复", "已报价", "已寄样", "已成交"
+]
+
+# ===== V5.1: 私海结果标签 =====
+LAST_RESULT_OPTIONS = [
+    "无回复", "已回复", "已拒绝", "样品阶段", "成交"
+]
+
 CN_COUNTRY_MAP = {
     '德国': 'germany', '法国': 'france', '意大利': 'italy',
     '西班牙': 'spain', '英国': 'uk', '荷兰': 'netherlands',
@@ -339,3 +368,6 @@ CN_COUNTRY_MAP = {
     '俄罗斯': 'russia', '葡萄牙': 'portugal', '哥伦比亚': 'colombia',
     '越南': 'vietnam',
 }
+
+# ===== 向后兼容：节假日数据已拆分到 holiday_data.py =====
+from database.holiday_data import *  # noqa: F401, F403

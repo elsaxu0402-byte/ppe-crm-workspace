@@ -8,6 +8,63 @@ from database.utils import flag_emoji
 db = Database()
 
 
+def render_view_filter():
+    """V5.1 视图筛选栏：作战名单 / 全部客户 / 已回复 / 样品 / 报价 / 撞单"""
+    current = st.session_state.get('ws_view_filter', 'focused')
+    views = [
+        ('focused', '🟢 作战名单'),
+        ('all', '📋 全部客户'),
+        ('replied', '💬 已回复'),
+        ('sampled', '📦 样品'),
+        ('quoted', '💰 报价'),
+        ('collision', '🔒 撞单'),
+    ]
+    cols = st.columns(len(views))
+    changed = False
+    for i, (key, label) in enumerate(views):
+        with cols[i]:
+            if current == key:
+                st.markdown(
+                    f'<div style="background:#eef2ff;color:#3b5fd9;padding:4px 10px;'
+                    f'border-radius:16px;text-align:center;font-size:0.82rem;'
+                    f'font-weight:600;cursor:pointer;border:1px solid #c7d2fe;">{label}</div>',
+                    unsafe_allow_html=True,
+                )
+            else:
+                if st.button(label, key=f"vf_{key}", use_container_width=True):
+                    st.session_state['ws_view_filter'] = key
+                    st.session_state['ws_page'] = 0
+                    changed = True
+    if changed:
+        st.rerun()
+
+
+def apply_view_filter(df):
+    """根据 ws_view（sidebar nav）对 DataFrame 应用筛选"""
+    view = st.session_state.get('ws_view', 'focused')
+    if df.empty:
+        return df
+    if view == 'focused':
+        return df[(df.get('focused', 0) == 1) & (df.get('archived', 0) == 0)].copy()
+    elif view == 'all':
+        return df[df.get('archived', 0) == 0].copy()
+    elif view == 'replied':
+        return df[df.get('reply_status', '') == '已回复'].copy()
+    elif view == 'sampled':
+        return df[df.get('reply_status', '') == '已寄样'].copy()
+    elif view == 'quoted':
+        return df[df.get('reply_status', '') == '已报价'].copy()
+    elif view == 'closed':
+        return df[df.get('reply_status', '') == '已成交'].copy()
+    elif view == 'collision':
+        if 'collision_status' not in df.columns:
+            return df.iloc[:0].copy()
+        return df[df['collision_status'] != '无'].copy()
+    elif view == 'archived':
+        return df[df.get('archived', 0) == 1].copy()
+    return df
+
+
 def render_customer_list(df, selected_id, page):
     """渲染左侧客户列表"""
     if df.empty:
@@ -83,12 +140,14 @@ def render_customer_list(df, selected_id, page):
 
         is_selected = (selected_id == cid)
         card_class = "ws-card-selected" if is_selected else "ws-card"
+        focused_badge = int(row.get('focused', 0) or 0)
+        focused_tag = ' <span style="color:#16a34a;font-size:0.75rem;font-weight:600;">✓ 作战</span>' if focused_badge else ''
 
         # 卡片主体 HTML
         card_html = (
             f'<div class="{card_class}">'
             f'<div class="ws-card-top">'
-            f'<span class="ws-card-name">{html.escape(name)}</span>'
+            f'<span class="ws-card-name">{html.escape(name)}{focused_tag}</span>'
             f'<span class="ws-card-flag">{flag} {html.escape(country)}</span>'
             f'</div>'
             f'<div class="ws-card-meta">'
@@ -151,7 +210,7 @@ def _render_batch_bar(batch_ids):
         unsafe_allow_html=True
     )
 
-    bc1, bc2, bc3 = st.columns([1, 1, 1])
+    bc1, bc2, bc3, bc4 = st.columns([1, 1, 1, 1])
     with bc1:
         if st.button("改等级", use_container_width=True, key="batch_grade"):
             st.session_state['_batch_action'] = 'grade'
@@ -161,6 +220,9 @@ def _render_batch_bar(batch_ids):
     with bc3:
         if st.button("设跟进日", use_container_width=True, key="batch_follow"):
             st.session_state['_batch_action'] = 'followup'
+    with bc4:
+        if st.button("🎯 加入作战", use_container_width=True, key="batch_focus"):
+            st.session_state['_batch_action'] = 'focus'
 
     action = st.session_state.get('_batch_action')
     if action:
@@ -205,6 +267,21 @@ def _render_batch_bar(batch_ids):
                         st.session_state['_batch_action'] = None
                         st.session_state['ws_batch_ids'] = set()
                         st.success("已设置")
+                        st.rerun()
+                with cb:
+                    if st.form_submit_button("取消"):
+                        st.session_state['_batch_action'] = None
+                        st.rerun()
+            elif action == 'focus':
+                st.markdown('将选中的 <strong>{} 个</strong>客户加入作战名单？'.format(len(batch_ids)), unsafe_allow_html=True)
+                ca, cb = st.columns(2)
+                with ca:
+                    if st.form_submit_button("✓ 确认加入", type="primary"):
+                        for cid in list(batch_ids):
+                            db.update_customer(cid, {'focused': 1})
+                        st.session_state['_batch_action'] = None
+                        st.session_state['ws_batch_ids'] = set()
+                        st.success("已加入作战名单")
                         st.rerun()
                 with cb:
                     if st.form_submit_button("取消"):

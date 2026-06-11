@@ -46,20 +46,16 @@ def render_new_customer_form():
                 'notes': notes,
                 'follow_up_date': follow_up_date.strftime('%Y-%m-%d'),
             }
+            # 私海记录提醒（不拦截）
             warns = db.check_protection_conflict(company, contact, email)
             if warns:
                 for w in warns:
-                    st.warning(w['message'])
-                if not st.session_state.get('_cf_confirm_new'):
-                    st.info("如果确认无冲突，请再次点击保存")
-                    st.session_state['_cf_confirm_new'] = True
-                    return
+                    st.info(f"📌 {w['message']}")
 
             cid, result = db.add_customer(data)
             if cid:
                 st.success("新建成功")
                 st.session_state['ws_new_customer'] = False
-                st.session_state.pop('_cf_confirm_new', None)
                 st.rerun()
             else:
                 st.error(f"失败：{result}")

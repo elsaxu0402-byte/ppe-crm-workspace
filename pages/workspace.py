@@ -6,13 +6,21 @@ from database.db import Database
 from components.import_dialog import render_import_dialog
 from components.customer_form import render_new_customer_form, render_edit_form
 from components.customer_detail import render_customer_detail
-from components.customer_list import render_customer_list
+from components.customer_list import render_customer_list, apply_view_filter
 
 db = Database()
 
 
 def render_workspace():
-    st.title("👥 客户工作台")
+    view_names = {
+        'focused': '🟢 作战名单', 'all': '📋 全部客户',
+        'replied': '💬 已回复', 'sampled': '📦 已寄样',
+        'quoted': '💰 已报价', 'closed': '✅ 已成交',
+        'collision': '🔒 撞单记录', 'archived': '📁 已归档',
+    }
+    cur = st.session_state.get('ws_view', 'focused')
+    label = view_names.get(cur, '客户工作台')
+    st.title(f"👥 {label}")
     st.markdown("---")
 
     # ── 加载数据 ──
@@ -60,16 +68,19 @@ def render_workspace():
                 st.session_state['ws_batch_mode'] = True
             st.rerun()
 
-    # ── 快捷筛选标签 ──
-    tag_options = ["全部", "A级", "B级", "C级", "初次开发", "已发开发信", "已报价", "样品阶段", "已成交", "逾期"]
+    # ── 快捷筛选标签（仅在作战名单/全部客户视图下显示）──
+    current_view = st.session_state.get('ws_view', 'focused')
+    show_pills = current_view in ('focused', 'all')
     active_tag = st.session_state.get('ws_filter_tag', '全部')
-    selected = st.pills("筛选", tag_options, selection_mode="single",
-                        default=active_tag, key="filter_pills",
-                        label_visibility="collapsed")
-    if selected and selected != active_tag:
-        st.session_state['ws_filter_tag'] = selected
-        st.session_state['ws_page'] = 0
-        st.rerun()
+    if show_pills:
+        tag_options = ["全部", "A级", "B级", "C级", "初次开发", "已发开发信", "已报价", "样品阶段", "已成交", "逾期"]
+        selected = st.pills("筛选", tag_options, selection_mode="single",
+                            default=active_tag, key="filter_pills",
+                            label_visibility="collapsed")
+        if selected and selected != active_tag:
+            st.session_state['ws_filter_tag'] = selected
+            st.session_state['ws_page'] = 0
+            st.rerun()
 
     # ── 弹窗 / 表单 ──
     if st.session_state.get('ws_show_import', False):
@@ -118,6 +129,9 @@ def render_workspace():
             df = df[mask]
         else:
             df = df[df['development_status'] == active_tag]
+
+    # ── V5.1 视图筛选 ──
+    df = apply_view_filter(df)
 
     # ── 分栏布局 ──
     left_col, right_col = st.columns([0.38, 0.62])
